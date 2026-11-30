@@ -2,6 +2,10 @@
 
 Este arquivo registra regras permanentes de colaboração e a arquitetura do projeto. Deve ser lido antes de qualquer alteração relevante no repositório.
 
+## Contexto da empresa
+
+O contexto de negócio da AXION ENGENHARIA (oferta, modelos de contratação, clientes, metas, equipe, ferramentas e tom de comunicação) está em `docs/empresa/AXION-CONTEXTO.md`. Ler antes de tarefas que envolvam regras de negócio, textos para usuários ou análises por IA. As skills da empresa ficam em `.claude/skills/`.
+
 ## Regras permanentes
 
 1. Projeto desenvolvido prioritariamente por Vibe Coding.
