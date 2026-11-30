@@ -94,6 +94,37 @@ Pipedrive, CRM Uno, Google Workspace, Office 365, Construmanager, Power BI e ACC
 
 ## 9. Comunicação
 
+> **Fonte desta seção (mensagem de posicionamento):** orientação do CEO enviada em 2026-11-30.
+
+### O que comunicar
+
+Serviços de construção e engenharia, em **linguagem simples**, especializados em:
+
+- **Industrial:** construção, ampliações e retrofit de fábricas e galpões de logística
+- **Logística:** centros logísticos e galpões
+- **Varejo:** shopping centers, lojas e centros comerciais
+- **Saúde:** hospitais e centrais de diagnóstico
+- **Aeroportos**
+
+### Diferenciais competitivos
+
+- **Atendimento super personalizado:** os próprios donos estão presentes durante todo o processo, ajudando e acelerando as tomadas de decisão.
+- **45 anos de experiência** num mercado muito técnico.
+- **Time de excelência**, formado por profissionais seniores.
+- **Transparência total do projeto:**
+  - câmeras on-line, pelas quais o cliente acompanha o andamento dos serviços pela web;
+  - relatórios semanais;
+  - sistema de SSMA com gestão remota e acessível ao cliente.
+
+### Prova
+
+- **Mais de 100 obras concluídas.**
+- **Clientes de porte:** DHL, FedEx, John Deere, Novo Nordisk, Unilever, GM, Amazon, C&A, Degussa, Vale S.A., RB Capital, TRX Fundo de Investimento Imobiliário, Index RE, Mapa Investimentos, Newport Investimentos.
+
+> **Divergência a confirmar:** a seção 1 traz "1.177 projetos entregues" (portfólio 2026) e esta mensagem traz "mais de 100 obras concluídas". Provavelmente medem coisas diferentes (projetos x obras), mas é preciso confirmar qual número usar em cada tipo de material antes de publicar. A lista de clientes desta seção também difere da seção 3: inclui GM, C&A, Degussa e os fundos e investidores (RB Capital, TRX, Index RE, Mapa, Newport) e não cita Bresco, GE Healthcare, Ecolab, Walmart, Carrefour, Pão de Açúcar, WEG, Bosch e Scania.
+
+### Forma
+
 - **Canais:** Instagram e LinkedIn
 - **Tom:** claro, direto e profissional
 - **Idioma:** português do Brasil, linguagem simples e prática
