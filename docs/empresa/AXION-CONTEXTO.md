@@ -121,7 +121,7 @@ Serviços de construção e engenharia, em **linguagem simples**, especializados
 - **Mais de 100 obras concluídas.**
 - **Clientes de porte:** DHL, FedEx, John Deere, Novo Nordisk, Unilever, GM, Amazon, C&A, Degussa, Vale S.A., RB Capital, TRX Fundo de Investimento Imobiliário, Index RE, Mapa Investimentos, Newport Investimentos.
 
-> **Divergência a confirmar:** a seção 1 traz "1.177 projetos entregues" (portfólio 2026) e esta mensagem traz "mais de 100 obras concluídas". Provavelmente medem coisas diferentes (projetos x obras), mas é preciso confirmar qual número usar em cada tipo de material antes de publicar. A lista de clientes desta seção também difere da seção 3: inclui GM, C&A, Degussa e os fundos e investidores (RB Capital, TRX, Index RE, Mapa, Newport) e não cita Bresco, GE Healthcare, Ecolab, Walmart, Carrefour, Pão de Açúcar, WEG, Bosch e Scania.
+> **Critério editorial:** em comunicação externa, usar “mais de 100 obras concluídas” e a lista de clientes desta seção, conforme a orientação de comunicação do CEO. Em materiais que citem o portfólio 2026, preservar a expressão “1.177 projetos entregues” da seção 1 e atribuir o dado ao portfólio.
 
 ### Forma
 
