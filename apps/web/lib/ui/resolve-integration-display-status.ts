@@ -24,8 +24,16 @@ export function resolveEmailIntegrationDisplayStatus(input: {
   hasEmailAccount: boolean;
   hasClientDomain: boolean;
   accountStatus: "NOT_CONNECTED" | "CONNECTED" | "SYNCING" | "AUTH_EXPIRED" | "ERROR" | null;
+  /**
+   * Saúde REAL da sincronização gravada pelo coletor em project_integrations (EMAIL): status + aviso da última falha.
+   * Incidente 01/12/2026: com o Gmail limitado (HTTP 429) a conta seguia "CONNECTED" e o painel mostrava Ativo.
+   * Com aviso de falha vigente (ATENCAO/ERRO), a integração nunca aparece como plenamente operacional.
+   */
+  syncHealth?: { status: IntegrationStatus | null; lastConnectionError: string | null } | null;
 }): IntegrationStatus {
   if (input.accountStatus === "ERROR") return "ERRO";
+  const health = input.syncHealth;
+  if (health?.lastConnectionError && (health.status === "ERRO" || health.status === "ATENCAO")) return health.status;
   if (input.accountStatus === "AUTH_EXPIRED") return "ATENCAO";
 
   const configComplete = Boolean(input.configEnabled) && input.hasEmailAccount && input.hasClientDomain;

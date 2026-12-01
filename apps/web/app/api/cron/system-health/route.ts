@@ -7,7 +7,10 @@ import { deliverSystemHealthIncident, sweepSpecialRoutineRetries } from "@/lib/e
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
-const ADMIN_RECIPIENTS = ["reynaldo@axion.com.br", "carla@axion.com.br"];
+// Diretoria (Reynaldo) com cópia de controle para o CRM (decisão do proprietário, piloto WEG REV.05). Carla está
+// temporariamente fora do piloto e não recebe alertas técnicos. Agrupamento: um e-mail por incidente (impressão
+// digital estável de source_type + status + mensagem), nunca um por tentativa.
+const ADMIN_RECIPIENTS = ["reynaldo@axion.com.br", "crm@axion.com.br"];
 
 function sanitize(value: unknown): string {
   return String(value ?? "Falha de integração sem detalhe")

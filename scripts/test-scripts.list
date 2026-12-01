@@ -5,6 +5,7 @@ scripts/test-extraction-coverage.mjs
 scripts/test-font-encoding-repair.mjs
 scripts/test-contract-attachments.mjs
 scripts/test-gmail-ata-processing.mjs
+scripts/test-gmail-rate-limit.mjs
 scripts/test-alert-box-templates.mjs
 scripts/test-alert-send-outcome.mjs
 scripts/test-alert-followup-engine.mjs
