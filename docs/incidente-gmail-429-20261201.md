@@ -145,6 +145,30 @@ Durante a espera:
 - **Conflito com a #250.** As duas alteram a linha `ADMIN_RECIPIENTS`: a #250 deixa só reynaldo@, esta branch deixa
   reynaldo@ e crm@. No merge, manter reynaldo@ e crm@.
 
+## Revisão final (commit 142691f5)
+
+- **Identidade de anexo.** Nome, tipo e tamanho iguais não provam que é o mesmo documento. O download só é dispensado
+  quando o anexo é da mesma mensagem de origem, a assinatura (nome + tipo + tamanho) é única dentro dela, o tamanho
+  declarado é maior que zero e há exatamente um conteúdo (SHA-256) gravado para ela. Em qualquer outro caso baixa e
+  compara o conteúdo. Documentos distintos com metadados idênticos nunca são descartados (3 testes).
+- **Horário do Google é soberano.** O teto interno de 24 h limita só o backoff exponencial; se o Google pedir mais, a
+  próxima tentativa nunca é anterior ao "Retry after".
+- **Recuperação.** Quando a integração volta a CONECTADO sem erro, o incidente aberto é encerrado e a Diretoria
+  (reynaldo@, cópia crm@) recebe UMA confirmação. Incidente nunca notificado, ou notificado há mais de 30 dias, é
+  encerrado sem e-mail (nenhum alerta histórico dispara).
+- **Participantes.** CONEXÃO/COLETA refletem a falha ("Coleta interrompida"). reynaldo@, sem controle individual, é
+  avaliado pela execução real do coletor. Aceites de Carlos e Jaime continuam PENDENTES: nada foi registrado em nome deles.
+- **Pendência de modelo.** Persistir o partId do anexo exigiria migration (`email_attachments.gmail_part_id`); não feita.
+
+## Compatibilidade com `feat/gmail-por-caixa` (b3da940a)
+
+- A coleta por caixa dispara um processo de `gmail-inbound-sync.mjs` por caixa, então o estado persistente (chave = caixa)
+  continua valendo sem mudança. O orquestrador `gmail-multi-mailbox-sync.mjs` chama `messages.list` direto, sem o gate:
+  ao integrar, deve consultar `readMailboxState` antes de cada caixa e usar `GMAIL_RETRY_CONFIG`.
+- Merge de teste (`git merge-tree`): um único conflito textual, em `scripts/gmail-inbound-sync.mjs`
+  (`scripts/test-scripts.list` mescla sozinho). A branch depende de uma migration (20261214100000), que não é do escopo
+  do 429. Ordem recomendada: publicar o 429 primeiro, depois rebasear a coleta por caixa e resolver o conflito.
+
 ## Rollback
 
 - Código: reverter o merge da branch.
