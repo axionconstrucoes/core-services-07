@@ -160,14 +160,24 @@ async function findExistingAttachmentByHash(
 /**
  * Terceira barreira, ANTES do download (incidente 01/12/2026): como o attachmentId do Gmail muda entre leituras,
  * a checagem por id falhava e o worker baixava de novo ~140 anexos (~190 MB) a cada 15 min só para descartá-los
- * no SHA-256 — o volume esgotou a cota do Gmail (HTTP 429). A assinatura de metadados (nome, tipo e tamanho
- * declarado pelo Gmail) identifica o anexo já ingerido no MESMO e-mail sem chamar o Google. Só é usada quando a
- * assinatura é única dentro da mensagem; havendo ambiguidade, mantém o caminho com download + SHA-256.
+ * no SHA-256 — o volume esgotou a cota do Gmail (HTTP 429).
+ *
+ * Nome, tipo e tamanho ISOLADOS não provam identidade de conteúdo. O atalho sem download só vale quando TODAS as
+ * condições abaixo se somam:
+ *   1. mesma MENSAGEM DE ORIGEM: mesmo e-mail interno (email_id) e mesmo id de mensagem do Gmail
+ *      (gmail_message_id). Uma mensagem do Gmail é imutável: o conteúdo de suas partes não muda depois do envio;
+ *   2. a assinatura (nome + tipo + tamanho declarado) é ÚNICA entre as partes dessa mensagem (posição sem
+ *      ambiguidade). Partes com metadados idênticos na mesma mensagem — inclusive documentos distintos com mesmo
+ *      nome, tipo e tamanho — SEMPRE seguem para download + SHA-256, e cada conteúdo distinto é preservado;
+ *   3. existe EXATAMENTE UM registro já ingerido com essa assinatura nessa mensagem (ou vários com o mesmo
+ *      SHA-256). Registros divergentes => download + SHA-256;
+ *   4. tamanho declarado conhecido (> 0).
  */
 async function findExistingAttachmentBySignature(
   supabase: SupabaseClient,
   projectId: string,
   emailId: string,
+  gmailMessageId: string,
   part: GmailAttachmentPart
 ): Promise<EmailAttachment | null> {
   const { data, error } = await supabase
@@ -175,18 +185,22 @@ async function findExistingAttachmentBySignature(
     .select("*")
     .eq("project_id", projectId)
     .eq("email_id", emailId)
+    .eq("gmail_message_id", gmailMessageId)
     .eq("original_file_name", part.originalFileName)
     .eq("mime_type", part.mimeType)
     .eq("file_size_bytes", part.declaredSizeBytes)
     .order("created_at", { ascending: true })
-    .limit(1)
-    .maybeSingle();
+    .limit(10);
 
   if (error) {
     throw new Error(`Falha ao verificar anexo existente por assinatura: ${error.message}`);
   }
 
-  return data ? mapRow(data as EmailAttachmentRow) : null;
+  const rows = (data ?? []) as EmailAttachmentRow[];
+  if (rows.length === 0) return null;
+  const distinctContents = new Set(rows.map((row) => row.sha256_hash));
+  if (distinctContents.size !== 1) return null; // conteúdos diferentes com a mesma assinatura: não presume qual é
+  return mapRow(rows[0]);
 }
 
 export function partSignature(part: GmailAttachmentPart): string {
@@ -209,8 +223,8 @@ async function ingestSinglePart(
       return { status: "ALREADY_INGESTED", attachment: existing };
     }
 
-    if (signatureIsUnique && Number(part.declaredSizeBytes) > 0) {
-      const existingBySignature = await findExistingAttachmentBySignature(supabase, projectId, emailId, part);
+    if (signatureIsUnique && Number(part.declaredSizeBytes) > 0 && gmailMessageId) {
+      const existingBySignature = await findExistingAttachmentBySignature(supabase, projectId, emailId, gmailMessageId, part);
       if (existingBySignature) {
         return { status: "ALREADY_INGESTED", attachment: existingBySignature };
       }

@@ -154,16 +154,18 @@ export function exponentialBackoffMs(consecutiveFailures, random = Math.random) 
 }
 
 /**
- * Próxima tentativa permitida = o MAIOR entre (horário do Google + margem) e (agora + backoff exponencial com jitter),
- * nunca além de 24 h. Sem horário do Google, vale o backoff calculado.
+ * Próxima tentativa permitida = o MAIOR entre (horário do Google + margem) e (agora + backoff exponencial com jitter).
+ * O teto interno de 24 h limita SÓ o backoff calculado: o horário mínimo determinado pelo Google NUNCA é antecipado,
+ * mesmo quando passa do teto (tentar antes renovaria o bloqueio).
  */
 export function computeNextAttempt(error, { now = new Date(), consecutiveFailures = 1, random = Math.random } = {}) {
   const nowMs = now.getTime();
   const google = googleRetryAfter(error, now);
   const fromGoogle = google ? Math.max(google.getTime(), nowMs) + SAFETY_MARGIN_MS : 0;
   const fromBackoff = nowMs + exponentialBackoffMs(consecutiveFailures, random);
+  const cappedBackoff = Math.min(fromBackoff, nowMs + MAX_BACKOFF_MS);
   return {
-    nextAttemptAt: new Date(Math.min(Math.max(fromGoogle, fromBackoff), nowMs + MAX_BACKOFF_MS)),
+    nextAttemptAt: new Date(Math.max(fromGoogle, cappedBackoff)),
     googleRetryAfter: google,
   };
 }
@@ -217,9 +219,9 @@ export async function readMailboxState({ supabase, projectId, mailbox, now = new
   const detail = parseDetail(latest.detail) ?? {};
   const raw = detail.nextAttemptAt ?? detail.retryAfter;
   const nextAttemptAt = raw && Number.isFinite(Date.parse(raw)) ? new Date(raw) : null;
-  // Detalhe ilegível não bloqueia (a próxima recusa grava um registro novo); nunca bloqueia além de 24 h.
-  const blocked = Boolean(nextAttemptAt) && nextAttemptAt.getTime() > now.getTime() &&
-    nextAttemptAt.getTime() - Date.parse(latest.created_at) <= MAX_BACKOFF_MS + SAFETY_MARGIN_MS;
+  // Detalhe ilegível não bloqueia (a próxima recusa grava um registro novo). O horário gravado é respeitado
+  // integralmente — inclusive quando o Google exigiu espera acima do teto interno.
+  const blocked = Boolean(nextAttemptAt) && nextAttemptAt.getTime() > now.getTime();
   const kind = detail.kind ?? "RATE_LIMIT";
   let state;
   if (kind === "AUTH") state = MAILBOX_STATES.FALHA_AUTENTICACAO;

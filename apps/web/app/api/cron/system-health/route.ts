@@ -3,6 +3,7 @@ import { createSupabaseAdminClient } from "@axion/db/admin";
 import { isCronRequestAuthorized } from "@/lib/cron/cron-request-auth";
 import { informativeDeliveryOk } from "@/lib/email/informative-delivery";
 import { deliverSystemHealthIncident, sweepSpecialRoutineRetries } from "@/lib/email/special-routine-deliveries";
+import { processIntegrationRecoveries } from "@/lib/system-health/recovery";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -97,6 +98,22 @@ export async function GET(request: Request) {
     });
   }
 
+  // Recuperação: encerra incidentes de integrações que voltaram a operar e envia UMA confirmação (Diretoria + CRM).
+  let recoveries = { resolved: 0, confirmationsSent: 0, confirmationFailures: 0 };
+  try {
+    recoveries = await processIntegrationRecoveries(
+      admin,
+      async (incident, at) => {
+        const delivery = await deliverSystemHealthIncident(admin, incident, ADMIN_RECIPIENTS, at);
+        return { ok: informativeDeliveryOk(delivery) && delivery.claimedElsewhere === 0 };
+      },
+      nowIso
+    );
+  } catch {
+    failed += 1;
+  }
+  failed += recoveries.confirmationFailures;
+
   let retries = { accidents: 0, versionReviews: 0, accepted: 0, failures: 0 };
   try {
     retries = await sweepSpecialRoutineRetries(admin, nowIso);
@@ -104,5 +121,5 @@ export async function GET(request: Request) {
     failed += 1;
   }
   failed += retries.failures;
-  return Response.json({ checked: integrations?.length ?? 0, created, sent, failed, retries }, { status: failed > 0 ? 207 : 200 });
+  return Response.json({ checked: integrations?.length ?? 0, created, sent, failed, recoveries, retries }, { status: failed > 0 ? 207 : 200 });
 }

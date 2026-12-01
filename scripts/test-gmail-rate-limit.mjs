@@ -105,12 +105,15 @@ await check("Retry-After como data HTTP", () => {
   assert.equal(nextAttemptAt.toISOString(), new Date(Date.parse("2026-12-01T15:00:00Z") + SAFETY_MARGIN_MS).toISOString());
 });
 
-await check("vale o MAIOR entre o Google e o backoff exponencial; teto de 24 h", () => {
+await check("vale o MAIOR entre o Google e o backoff exponencial; o teto de 24 h nunca antecipa o horário do Google", () => {
   // 4ª falha consecutiva: backoff 2 h > Google (15 min).
   const { nextAttemptAt } = computeNextAttempt(REAL_429, { now: NOW, consecutiveFailures: 4, random: NO_JITTER });
   assert.equal(nextAttemptAt.getTime(), NOW.getTime() + 120 * MIN);
   const far = gaxiosError(429, "User-rate limit exceeded.  Retry after 2027-06-01T00:00:00.000Z", "rateLimitExceeded");
-  assert.equal(computeNextAttempt(far, { now: NOW, random: NO_JITTER }).nextAttemptAt.getTime(), NOW.getTime() + MAX_BACKOFF_MS);
+  assert.equal(computeNextAttempt(far, { now: NOW, random: NO_JITTER }).nextAttemptAt.getTime(), Date.parse("2027-06-01T00:00:00.000Z") + SAFETY_MARGIN_MS);
+  // Backoff calculado sozinho continua limitado a 24 h.
+  const noHint = gaxiosError(429, "Too Many Requests", "rateLimitExceeded");
+  assert.ok(computeNextAttempt(noHint, { now: NOW, consecutiveFailures: 30, random: () => 1 }).nextAttemptAt.getTime() <= NOW.getTime() + MAX_BACKOFF_MS);
 });
 
 await check("backoff exponencial limitado (15, 30, 60, 120, 240, 360, 360 min) e jitter de até +20%", () => {
@@ -408,6 +411,10 @@ function fakeAttachmentsSupabase(existingRows) {
         eq(column, value) { filters[column] = value; return builder; },
         order() { return builder; },
         limit() { return builder; },
+        then(resolve) {
+          queries.push({ ...filters, __list: true });
+          resolve({ data: existingRows.filter((row) => Object.entries(filters).every(([k, v]) => row[k] === v)), error: null });
+        },
         maybeSingle() {
           queries.push({ ...filters });
           const match = existingRows.find((row) => Object.entries(filters).every(([k, v]) => row[k] === v));
@@ -452,6 +459,43 @@ await check("assinatura ambígua na mensagem: mantém download + SHA-256 (sem at
   assert.equal(downloads, 2);
   assert.deepEqual(results.map((r) => r.status), ["ALREADY_INGESTED", "ALREADY_INGESTED"]);
   assert.equal(supabase.queries.some((q) => "original_file_name" in q), false);
+});
+
+await check("documentos DISTINTOS com mesmo nome/tipo/tamanho na mesma mensagem: ambos baixados, nenhum descartado", async () => {
+  const a = Buffer.from("conteudo-A"), b = Buffer.from("conteudo-B"); // mesmo tamanho, conteúdos diferentes
+  const shaA = createHash("sha256").update(a).digest("hex");
+  let downloads = 0;
+  const supabase = fakeAttachmentsSupabase([existingRow({ sha256_hash: shaA, file_size_bytes: a.length })]);
+  const part = (id) => ({ gmailAttachmentId: id, originalFileName: "Cronograma W47.mpp", mimeType: "application/vnd.ms-project", declaredSizeBytes: a.length });
+  const results = await ingestEmailAttachmentsForMessage(supabase, {
+    ...baseInput, parts: [part("p1"), part("p2")],
+    downloadAttachmentBytes: async (p) => { downloads += 1; return p.gmailAttachmentId === "p1" ? a : b; },
+  });
+  assert.equal(downloads, 2);
+  assert.equal(results[0].status, "ALREADY_INGESTED"); // A já existia (mesmo SHA-256)
+  assert.notEqual(results[1].status, "ALREADY_INGESTED"); // B é outro conteúdo: segue para gravação, nunca descartado
+});
+
+await check("assinatura única, mas registros existentes com conteúdos DIFERENTES: não presume, baixa", async () => {
+  let downloads = 0;
+  const supabase = fakeAttachmentsSupabase([existingRow({ id: "x1", sha256_hash: "h1" }), existingRow({ id: "x2", sha256_hash: "h2" })]);
+  await ingestEmailAttachmentsForMessage(supabase, {
+    ...baseInput,
+    parts: [{ gmailAttachmentId: "id-novo", originalFileName: "Cronograma W47.mpp", mimeType: "application/vnd.ms-project", declaredSizeBytes: 1_048_576 }],
+    downloadAttachmentBytes: async () => { downloads += 1; throw new Error("parar aqui"); },
+  });
+  assert.equal(downloads, 1);
+});
+
+await check("registro de OUTRA mensagem do Gmail com mesmos metadados: não serve de prova, baixa", async () => {
+  let downloads = 0;
+  const supabase = fakeAttachmentsSupabase([existingRow({ gmail_message_id: "outra-mensagem" })]);
+  await ingestEmailAttachmentsForMessage(supabase, {
+    ...baseInput,
+    parts: [{ gmailAttachmentId: "id-novo", originalFileName: "Cronograma W47.mpp", mimeType: "application/vnd.ms-project", declaredSizeBytes: 1_048_576 }],
+    downloadAttachmentBytes: async () => { downloads += 1; throw new Error("parar aqui"); },
+  });
+  assert.equal(downloads, 1);
 });
 
 await check("anexo novo de fato (tamanho diferente): baixa normalmente", async () => {
