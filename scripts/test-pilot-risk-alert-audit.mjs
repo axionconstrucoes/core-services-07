@@ -494,7 +494,7 @@ await check("W1. vercel.json tem exatamente dois crons, ambos preservados; risk-
   const vercel = JSON.parse(readSource("apps/web/vercel.json"));
   assert(vercel.crons.length === 2);
   assert(vercel.crons[0].path === "/api/cron/weekly-alert-digest" && vercel.crons[0].schedule === "0 10 * * 3");
-  assert(vercel.crons[1].path === "/api/cron/system-health" && vercel.crons[1].schedule === "30 10 * * *");
+  assert(vercel.crons[1].path === "/api/cron/system-health" && vercel.crons[1].schedule === "*/15 * * * *");
   assert(!vercel.crons.some((c) => c.path === "/api/cron/risk-alerts"));
   const route = readSource("apps/web/app/api/cron/risk-alerts/route.ts");
   assert(route.includes("export async function GET(request: Request)") && route.includes("runRiskAlertCycle("));
