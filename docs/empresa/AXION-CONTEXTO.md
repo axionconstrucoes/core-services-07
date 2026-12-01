@@ -118,10 +118,10 @@ Serviços de construção e engenharia, em **linguagem simples**, especializados
 
 ### Prova
 
-- **Mais de 100 obras concluídas.**
+- **Mais de 1.000 obras concluídas.**
 - **Clientes de porte:** DHL, FedEx, John Deere, Novo Nordisk, Unilever, GM, Amazon, C&A, Degussa, Vale S.A., RB Capital, TRX Fundo de Investimento Imobiliário, Index RE, Mapa Investimentos, Newport Investimentos.
 
-> **Critério editorial:** em comunicação externa, usar “mais de 100 obras concluídas” e a lista de clientes desta seção, conforme a orientação de comunicação do CEO. Em materiais que citem o portfólio 2026, preservar a expressão “1.177 projetos entregues” da seção 1 e atribuir o dado ao portfólio.
+> **Critério editorial:** em comunicação externa, usar “mais de 1.000 obras concluídas” e a lista de clientes desta seção, conforme a orientação de comunicação do CEO. Em materiais que citem o portfólio 2026, preservar a expressão “1.177 projetos entregues” da seção 1 e atribuir o dado ao portfólio.
 
 ### Forma
 
