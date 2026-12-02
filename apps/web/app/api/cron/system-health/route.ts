@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createSupabaseAdminClient } from "@axion/db/admin";
-import { isCronRequestAuthorized } from "@/lib/cron/cron-request-auth";
+import { isCronRequestAuthorized, SYSTEM_HEALTH_WATCHDOG_SECRET_ENV } from "@/lib/cron/cron-request-auth";
 import { informativeDeliveryOk } from "@/lib/email/informative-delivery";
 import { deliverSystemHealthIncident, sweepSpecialRoutineRetries } from "@/lib/email/special-routine-deliveries";
 import { processIntegrationRecoveries } from "@/lib/system-health/recovery";
@@ -24,10 +24,16 @@ function sanitize(value: unknown): string {
 // retentada na execução seguinte (limite de tentativas), falha permanente/incerta fica registrada sem repetição.
 // Também retenta as entregas recentes de acidente SSMA e revisão de versão (rede de segurança da outbox).
 export async function GET(request: Request) {
-  // Bearer CRON_SECRET só no header (tempo constante; sem segredo => 401).
-  if (!isCronRequestAuthorized(request, process.env.CRON_SECRET)) {
+  // Bearer só no header (tempo constante; sem segredo => 401): CRON_SECRET (Vercel Cron) ou segredo dedicado do watchdog.
+  if (
+    !isCronRequestAuthorized(request, process.env.CRON_SECRET) &&
+    !isCronRequestAuthorized(request, process.env[SYSTEM_HEALTH_WATCHDOG_SECRET_ENV])
+  ) {
     return Response.json({ error: "Não autorizado." }, { status: 401 });
   }
+
+  // Validação de credencial SEM efeito operacional: responde logo após a autenticação (sem banco, e-mail ou outbox).
+  if (new URL(request.url).searchParams.get("authCheck") === "1") return Response.json({ authCheck: true }, { status: 200 });
 
   const admin = createSupabaseAdminClient();
   const nowIso = new Date().toISOString();
