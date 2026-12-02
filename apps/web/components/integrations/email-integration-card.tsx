@@ -14,16 +14,36 @@ import { resolveIntegrationVisualIdentity } from "./integration-visual-identity"
 import { resolveEmailIntegrationDisplayStatus } from "@/lib/ui/resolve-integration-display-status";
 import { formatDateTime } from "@/lib/labels";
 import type { EmailAccount, ProjectEmailIngestionConfig } from "@/lib/email/inbound/ingestion-controls/types";
-import type { SourceDefinition } from "@axion/types";
+import type { IntegrationConfig, SourceDefinition } from "@axion/types";
+
+// Horário de Brasília explícito (o servidor da Vercel roda em UTC).
+function formatBrasilia(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  const parts = new Intl.DateTimeFormat("pt-BR", {
+    timeZone: "America/Sao_Paulo",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  return `${get("day")}/${get("month")}/${get("year")} — ${get("hour")}:${get("minute")}`;
+}
 
 export function EmailIntegrationCard({
   source,
   config,
   accounts,
+  health = null,
 }: {
   source: SourceDefinition;
   config: ProjectEmailIngestionConfig | null;
   accounts: EmailAccount[];
+  /** Estado real gravado pelo coletor (project_integrations EMAIL): falha vigente, detalhe e última verificação. */
+  health?: IntegrationConfig | null;
 }) {
   const identity = resolveIntegrationVisualIdentity("EMAIL");
   const Icon = identity.icon;
@@ -36,7 +56,9 @@ export function EmailIntegrationCard({
     hasEmailAccount: Boolean(config?.emailAccountId),
     hasClientDomain: clientDomains.length > 0,
     accountStatus: linkedAccount?.status ?? null,
+    syncHealth: health ? { status: health.status, lastConnectionError: health.lastConnectionError ?? null } : null,
   });
+  const activeFailure = health?.lastConnectionError && (health.status === "ATENCAO" || health.status === "ERRO") ? health : null;
 
   return (
     <Card className={identity.cardClassName}>
@@ -56,6 +78,20 @@ export function EmailIntegrationCard({
 
       <CardContent className="flex flex-col gap-2 pt-0 text-sm text-muted-foreground">
         <p>{source.description}</p>
+
+        {activeFailure ? (
+          <div
+            role="status"
+            className={`rounded-md border p-2 text-xs ${activeFailure.status === "ERRO" ? "border-red-300 bg-red-50 text-red-900" : "border-amber-300 bg-amber-50 text-amber-900"}`}
+          >
+            {/* help-exempt: aviso de estado da sincronização; explicado em integracoes.integracoes.status-fonte */}
+            <p className="font-semibold">{activeFailure.lastConnectionError}</p>
+            {activeFailure.detail ? <p className="mt-1">{activeFailure.detail}</p> : null}
+            {activeFailure.lastConnectionCheckAt ? (
+              <p className="mt-1">Última verificação: {formatBrasilia(activeFailure.lastConnectionCheckAt)} (Brasília)</p>
+            ) : null}
+          </div>
+        ) : null}
 
         <div className="mt-1 flex flex-col gap-1.5 rounded-md border bg-background/60 p-2">
           <p className="flex items-center gap-1.5 text-xs font-medium text-foreground">

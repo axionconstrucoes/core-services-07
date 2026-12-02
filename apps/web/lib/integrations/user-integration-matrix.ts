@@ -23,6 +23,8 @@ export const OAUTH_COLLECTOR_MAILBOX = "reynaldo@axion.com.br";
 export type OAuthEvidence = {
   enabled: boolean; windowMode: string | null; customStartAt: string | null; customEndAt: string | null;
   monitoringStartedAt: string | null; lastSyncAt: string | null; integrationStatus: string | null;
+  /** Aviso de falha VIGENTE do coletor (project_integrations EMAIL); nulo quando a última execução foi bem-sucedida. */
+  lastConnectionError?: string | null;
 };
 export type MailboxEvidence = {
   mailbox: string; emails: number; bodiesAvailable: number | null; lastMessageAt: string | null;
@@ -78,7 +80,7 @@ const consentText: Record<string, string> = {
   PENDENTE: "Aceite pendente: o usuário ainda não decidiu.", RECUSADO: "Aceite recusado pelo usuário.", REVOGADO: "Aceite revogado.",
   EXPIRADO: "Aceite expirado.", CANCELADO: "Solicitação cancelada.",
 };
-type OAuthVerdict = { verdict: "OK" | "NOT_PROVEN" | "ABSENT"; label: string; reason: string; at: string | null };
+type OAuthVerdict = { verdict: "OK" | "NOT_PROVEN" | "ABSENT" | "INTERRUPTED"; label: string; reason: string; at: string | null; connectionImpaired?: boolean };
 /** Evidência do coletor OAuth atribuída a UMA caixa. last_sync_at é do projeto: só vale para a caixa autenticada pelo coletor. */
 function oauthRun(evidence: MatrixEvidence, email: string, authOk: boolean, mailboxEnabled: boolean | null, now: Date): OAuthVerdict {
   const run = evidence.oauth;
@@ -95,6 +97,18 @@ function oauthRun(evidence: MatrixEvidence, email: string, authOk: boolean, mail
   if (run.windowMode !== null && !["FROM_PROJECT_START", "FROM_NOW", "CUSTOM"].includes(run.windowMode)) return { verdict: "NOT_PROVEN", label: "Período inválido", reason: `Modo de janela desconhecido: ${run.windowMode}.`, at: run.lastSyncAt };
   if (start !== null && now.getTime() < start) return { verdict: "NOT_PROVEN", label: "Período futuro", reason: `O período só começa em ${startRaw}.`, at: run.lastSyncAt };
   if (end !== null && (!Number.isFinite(end) || now.getTime() > end)) return { verdict: "NOT_PROVEN", label: "Período vencido", reason: `O período configurado terminou em ${run.customEndAt}.`, at: run.lastSyncAt };
+  // Falha vigente do coletor (ex.: Gmail limitado pelo Google, HTTP 429 de 01/12/2026): a última sincronização pode ser
+  // recente, mas a coleta ATUAL está interrompida. ATENCAO = limitação temporária (a conexão em si segue válida);
+  // ERRO = autenticação/permissão (a conexão também fica não comprovada).
+  if (run.lastConnectionError && (run.integrationStatus === "ATENCAO" || run.integrationStatus === "ERRO")) {
+    return {
+      verdict: "INTERRUPTED",
+      label: run.integrationStatus === "ERRO" ? "Coleta com falha" : "Coleta interrompida",
+      reason: `${run.lastConnectionError} Última execução bem-sucedida em ${run.lastSyncAt ?? "data indisponível"}.`,
+      at: run.lastSyncAt,
+      connectionImpaired: run.integrationStatus === "ERRO",
+    };
+  }
   if (!run.lastSyncAt) return { verdict: "NOT_PROVEN", label: "Coleta não comprovada", reason: "Nenhuma execução bem-sucedida registrada.", at: null };
   if (now.getTime() - Date.parse(run.lastSyncAt) > STALE_MS) return { verdict: "NOT_PROVEN", label: "Coleta desatualizada", reason: `Última execução bem-sucedida em ${run.lastSyncAt}.`, at: run.lastSyncAt };
   return { verdict: "OK", label: "", reason: "", at: run.lastSyncAt };
@@ -120,9 +134,15 @@ export function buildUserSourceRows(members: MatrixMember[], evidence: MatrixEvi
 
     const revoked = Boolean(control && (control.revoked_at || control.corporate_authorization_status === "REVOGADA" || ["REVOGADO", "RECUSADO"].includes(control.individual_consent_status)));
     let technical: Beacon;
-    const oauth = evidence.controls === null ? oauthRun(evidence, email, auth.ok, mailboxEnabled, now) : null;
-    if (evidence.controls === null) {
-      if (oauth?.verdict === "OK") technical = ok("Inferida da execução", `Inferida da execução bem-sucedida em ${oauth.at}: o coletor OAuth autentica como esta caixa (getProfile confere a identidade a cada execução). Não é uma verificação de permissão técnica registrada.`, oauth.at);
+    // Evidência do coletor OAuth: vale quando a tabela de controles não existe OU quando a caixa é a autenticada pelo
+    // coletor e não tem controle individual (caso de reynaldo@ em 01/12/2026: tabela existe, vazia). Nenhum controle
+    // ou aceite é criado por isto — só a leitura da execução real do coletor.
+    const useOAuthEvidence = evidence.controls === null || (!control && email === OAUTH_COLLECTOR_MAILBOX);
+    const oauth = useOAuthEvidence ? oauthRun(evidence, email, auth.ok, mailboxEnabled, now) : null;
+    if (useOAuthEvidence) {
+      if (oauth?.verdict === "INTERRUPTED" && !oauth.connectionImpaired) technical = ok("Inferida da execução anterior", `A conta autenticou na última execução bem-sucedida (${oauth.at ?? "data indisponível"}); a coleta está temporariamente limitada pelo Google, não desconectada.`, oauth.at);
+      else if (oauth?.verdict === "INTERRUPTED") technical = bad("Falha de conexão", oauth.reason, oauth.at);
+      else if (oauth?.verdict === "OK") technical = ok("Inferida da execução", `Inferida da execução bem-sucedida em ${oauth.at}: o coletor OAuth autentica como esta caixa (getProfile confere a identidade a cada execução). Não é uma verificação de permissão técnica registrada.`, oauth.at);
       else technical = bad("Não comprovada", oauth?.reason || "A tabela de controles de coleta não existe em produção; a permissão técnica atual não é registrada. Importações antigas são histórico, não prova atual.");
     } else if (!control) technical = bad("Não comprovada", "Sem controle registrado para esta caixa.");
     else if (revoked) technical = bad("Revogada", "Autorização ou consentimento revogado no controle da caixa.");
@@ -134,9 +154,9 @@ export function buildUserSourceRows(members: MatrixMember[], evidence: MatrixEvi
     if (member.status !== "ACTIVE") collection = bad("Usuário inativo", "O vínculo com a obra não está ativo.");
     else if (emails === null) collection = bad("Sem comprovação", "Contagem de mensagens por caixa indisponível.");
     else if (!auth.ok) collection = bad(emails > 0 ? "Sem aceite válido" : "Nada coletado", emails > 0 ? `${emails} mensagens históricas existem, mas não há aceite autorizado vigente.` : "Nenhuma mensagem importada e sem aceite vigente.");
-    else if (evidence.controls === null && oauth?.verdict === "OK") {
+    else if (useOAuthEvidence && oauth?.verdict === "OK") {
       collection = ok("Execução recente comprovada", `Coletor OAuth autenticado como esta caixa; última execução bem-sucedida em ${oauth.at}, dentro da janela da configuração. A tabela de controles por caixa não é usada; ${emails} mensagens importadas.`, oauth.at);
-    } else if (evidence.controls === null && oauth && oauth.verdict !== "ABSENT") {
+    } else if (useOAuthEvidence && oauth && oauth.verdict !== "ABSENT") {
       collection = bad(oauth.label, oauth.reason, oauth.at);
     } else if (evidence.controls === null) {
       collection = emails > 0

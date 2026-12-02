@@ -19,6 +19,16 @@ import {
   resolvePerMailboxWindow,
   splitPerimeterDomains,
 } from "./lib/gmail-per-mailbox.mjs";
+import {
+  GMAIL_RETRY_CONFIG,
+  MAILBOX_STATES,
+  classifyGmailError,
+  formatBlockedMessage,
+  isGmailRateLimitError,
+  readMailboxState,
+  recordMailboxFailure,
+  recordMailboxRecovery,
+} from "./lib/gmail-rate-limit.mjs";
 
 const args = process.argv.slice(2);
 
@@ -229,9 +239,13 @@ async function getMessage(gmail, id) {
 
       // Retentativa LIMITADA e só para cota/indisponibilidade. No modo delegação, 403 de PERMISSÃO não é repetido
       // (repetir não muda nada); o caminho histórico mantém o comportamento anterior.
-      const retryable = CONTROLLED
-        ? isRetryableGmailError(error)
-        : [403, 429, 500, 502, 503, 504].includes(status);
+      // Cota (429/403 rateLimitExceeded) NUNCA é repetida aqui: cada chamada antes do Retry-After renova o bloqueio
+      // do Google (incidente 01/12/2026). Sobe para gmailCall, que grava o portão e encerra a execução.
+      const retryable = isGmailRateLimitError(error)
+        ? false
+        : CONTROLLED
+          ? isRetryableGmailError(error)
+          : [403, 500, 502, 503, 504].includes(status);
       if (!retryable || attempt === 6) {
         throw error;
       }
@@ -337,6 +351,53 @@ if (
 
 // Log público (repositório e Actions públicos): no modo por caixa o endereço vira identificador opaco.
 const shown = PER_MAILBOX ? maskMailbox(mailbox) : mailbox;
+
+// Portão de cota (incidente 01/12/2026): enquanto o horário de liberação informado pelo Google não passar,
+// encerra SEM nenhuma chamada ao Gmail — cursores, mensagens e autorizações ficam intactos.
+// Circuit breaker por caixa: estado persistido (audit_log_entries) lido ANTES de qualquer chamada ao Google.
+const mailboxState = await readMailboxState({ supabase, projectId: PROJECT_ID, mailbox });
+if (mailboxState.blocked) {
+  const permanent = [MAILBOX_STATES.FALHA_AUTENTICACAO, MAILBOX_STATES.FALHA_OPERACIONAL].includes(mailboxState.state);
+  if (permanent) {
+    // Falha que exige ação humana NÃO é mascarada: o job continua falhando de forma visível (sem chamar o Google).
+    console.error(
+      `::error::Caixa ${shown} em ${mailboxState.state} desde ${mailboxState.lastFailureAt}; ` +
+        `nova tentativa automatica a partir de ${mailboxState.nextAttemptAt.toISOString()}.`
+    );
+    process.exit(1);
+  }
+  // Pausa esperada (cota, indisponibilidade do Google): já registrada e notificada uma vez; não é falha nova.
+  console.log(formatBlockedMessage(mailboxState, shown));
+  process.exit(0);
+}
+if (mailboxState.state === MAILBOX_STATES.EM_RECUPERACAO) {
+  console.log(`Caixa ${shown} EM RECUPERACAO apos ${mailboxState.consecutiveFailures} falha(s): tentativa controlada.`);
+}
+
+let gmailStop = null;
+async function gmailCall(operation, fn) {
+  try {
+    return await fn();
+  } catch (error) {
+    // Qualquer recusa do Gmail encerra a execução na PRIMEIRA ocorrência (nenhuma chamada adicional) e é gravada no
+    // estado da caixa uma única vez. O cursor de sincronização não avança.
+    gmailStop ??= recordMailboxFailure({ supabase, projectId: PROJECT_ID, mailbox, error, operation, previous: mailboxState })
+      .then((failure) => {
+        console.error(
+          `::error::Gmail recusou em ${operation} (HTTP ${failure.httpStatus ?? "n/a"}, ${failure.kind}). ` +
+            `Caixa em ${failure.state}; proxima tentativa a partir de ${failure.nextAttemptAt.toISOString()} ` +
+            `(${failure.consecutiveFailures} falha(s) consecutiva(s)). Cursor de sincronizacao NAO avancou.`
+        );
+        process.exit(1);
+      })
+      .catch((recordError) => {
+        console.error(`::error::Falha do Gmail em ${operation} (${classifyGmailError(error)}), e o registro do estado falhou: ${recordError.message}`);
+        process.exit(1);
+      });
+    await gmailStop;
+    throw error;
+  }
+}
 
 let mailboxControl = null;
 let perMailboxCredential = null;
@@ -533,12 +594,15 @@ const gmail =
   google.gmail({
     version: "v1",
     auth,
+    retryConfig: GMAIL_RETRY_CONFIG,
   });
 
 const profile =
-  await gmail.users.getProfile({
-    userId: "me",
-  });
+  await gmailCall("gmail.users.getProfile", () =>
+    gmail.users.getProfile({
+      userId: "me",
+    })
+  );
 
 if (
   profile.data.emailAddress?.toLowerCase() !== mailbox
@@ -602,13 +666,15 @@ const ids = [];
 
 do {
   const response =
-    await gmail.users.messages.list({
-      userId: "me",
-      q: query,
-      maxResults: 500,
-      pageToken,
-      includeSpamTrash: false,
-    });
+    await gmailCall("gmail.users.messages.list", () =>
+      gmail.users.messages.list({
+        userId: "me",
+        q: query,
+        maxResults: 500,
+        pageToken,
+        includeSpamTrash: false,
+      })
+    );
 
   for (
     const message
@@ -680,7 +746,7 @@ for (
     await Promise.all(
       batch.map(
         (id) =>
-          getMessage(gmail, id)
+          gmailCall("gmail.users.messages.get", () => getMessage(gmail, id))
       )
     );
 
@@ -1009,6 +1075,13 @@ const { error: integrationError } = CONTROLLED
       status:
         "CONECTADO",
 
+      // Sucesso comprovado: limpa o aviso de falha do painel (o histórico fica na auditoria).
+      last_connection_error:
+        null,
+
+      last_connection_check_at:
+        completedAt,
+
       last_sync_at:
         completedAt,
 
@@ -1033,6 +1106,14 @@ const { error: integrationError } = CONTROLLED
 if (integrationError) {
   throw new Error(
     integrationError.message
+  );
+}
+
+// Circuit breaker: primeiro sucesso comprovado depois de falha fecha o circuito (auditado); a frequência normal volta.
+if (await recordMailboxRecovery({ supabase, projectId: PROJECT_ID, mailbox, previous: mailboxState })) {
+  console.log(
+    `Caixa ${mailbox} RECUPERADA apos ${mailboxState.consecutiveFailures} falha(s) consecutiva(s); ` +
+      `${inserted} mensagem(ns) acumulada(s) importada(s) nesta execucao.`
   );
 }
 

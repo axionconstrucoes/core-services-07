@@ -24,6 +24,13 @@ import { fileURLToPath } from "node:url";
 import { createClient } from "@supabase/supabase-js";
 import { normalizeMailbox } from "./lib/gmail-mailbox-gate.mjs";
 import {
+  GMAIL_RETRY_CONFIG,
+  MAILBOX_STATES,
+  formatBlockedMessage,
+  readMailboxState,
+  recordMailboxFailure,
+} from "./lib/gmail-rate-limit.mjs";
+import {
   PER_MAILBOX_MIGRATION,
   compareMailboxIds,
   decideRunMode,
@@ -103,17 +110,33 @@ if (COMPARE) {
   const terms = perimeterQueryTerms(perimeter.external);
   const targets = mailboxesForComparison({ allowlist: allowlistR.data, consents: consentsR.data, controls: controlsR.data });
   console.log(`COMPARAÇÃO (só metadados) desde ${sinceDate.toISOString()}; perímetro: ${perimeter.external.length} domínio(s) externo(s); ${targets.length} caixa(s) comparável(is).`);
+  let compareStopped = false;
   for (const { mailbox, credential } of targets) {
+    if (compareStopped) break;
+    // Circuit breaker (incidente 01/12/2026): nenhuma chamada ao Gmail enquanto a caixa (ou a cota compartilhada) estiver bloqueada.
+    const gate = await readMailboxState({ supabase, projectId: PROJECT_ID, mailbox });
+    if (gate.blocked) {
+      console.log(formatBlockedMessage(gate, maskMailbox(mailbox)));
+      if (gate.scope === "*") compareStopped = true;
+      continue;
+    }
     const auth = new google.auth.OAuth2(process.env[credential.names.clientId], process.env[credential.names.clientSecret]);
     auth.setCredentials({ refresh_token: process.env[credential.names.refreshToken] });
-    const gmail = google.gmail({ version: "v1", auth });
+    const gmail = google.gmail({ version: "v1", auth, retryConfig: GMAIL_RETRY_CONFIG });
     const gmailIds = [];
     let pageToken;
-    do {
-      const response = await gmail.users.messages.list({ userId: "me", q: `after:${Math.floor(sinceDate.getTime() / 1000)} {${terms}}`, maxResults: 500, pageToken, includeSpamTrash: false });
-      for (const m of response.data.messages ?? []) if (m.id) gmailIds.push(m.id);
-      pageToken = response.data.nextPageToken ?? undefined;
-    } while (pageToken);
+    try {
+      do {
+        const response = await gmail.users.messages.list({ userId: "me", q: `after:${Math.floor(sinceDate.getTime() / 1000)} {${terms}}`, maxResults: 500, pageToken, includeSpamTrash: false });
+        for (const m of response.data.messages ?? []) if (m.id) gmailIds.push(m.id);
+        pageToken = response.data.nextPageToken ?? undefined;
+      } while (pageToken);
+    } catch (error) {
+      // Primeira recusa do Google: grava o estado da caixa uma única vez e encerra a comparação (sem insistir).
+      const failure = await recordMailboxFailure({ supabase, projectId: PROJECT_ID, mailbox, error, operation: "messages.list(compare)", previous: gate });
+      console.error(`::error::Gmail recusou na comparação de ${maskMailbox(mailbox)} (${failure.kind}); próxima tentativa a partir de ${failure.nextAttemptAt.toISOString()}.`);
+      process.exit(1);
+    }
     const dbIds = [];
     for (let from = 0; ; from += 1000) {
       const { data, error } = await supabase.from("emails").select("provider_message_id").eq("project_id", PROJECT_ID).eq("provider", "GMAIL")
@@ -214,11 +237,26 @@ for (const item of plan.collect) {
   const shown = maskMailbox(item.mailbox);
   console.log("");
   console.log(`--- ${shown} (${item.credential.source}) ---`);
+  // Circuit breaker no orquestrador: estado persistido ANTES de iniciar o processo da caixa. Bloqueio da cota compartilhada
+  // ("*") interrompe as demais caixas (uma chamada a mais renovaria o bloqueio do Google); falha permanente não é mascarada.
+  const gate = await readMailboxState({ supabase, projectId: PROJECT_ID, mailbox: item.mailbox });
+  if (gate.blocked) {
+    console.log(formatBlockedMessage(gate, shown));
+    if ([MAILBOX_STATES.FALHA_AUTENTICACAO, MAILBOX_STATES.FALHA_OPERACIONAL].includes(gate.state)) failures.push(shown);
+    if (gate.scope === "*") {
+      console.log("Cota compartilhada bloqueada: demais caixas aguardam, sem nenhuma chamada ao Gmail.");
+      break;
+    }
+    continue;
+  }
   const env = { ...process.env, ACC_GMAIL_PER_MAILBOX: "true", ACC_GMAIL_AUTH_MODE: "OAUTH_USUARIO", GOOGLE_GMAIL_INBOUND_MAILBOX: item.mailbox };
   delete env.ACC_GMAIL_TECHNICAL_CHECK_ONLY;
   const code = await runChild("gmail-inbound-sync.mjs", [PROJECT_ID, "--apply"], env, shown);
   if (code !== 0) {
     failures.push(shown);
+    // O processo da caixa pode ter registrado bloqueio da cota compartilhada: não acionar as demais caixas.
+    const after = await readMailboxState({ supabase, projectId: PROJECT_ID, mailbox: item.mailbox });
+    if (after.blocked && after.scope === "*") break;
     continue;
   }
   // Anexos/atas da caixa (mesmo worker do caminho histórico), só com credencial OAuth própria da caixa.

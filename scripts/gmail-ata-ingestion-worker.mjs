@@ -4,6 +4,12 @@ import { createClient } from "@supabase/supabase-js";
 import { computeExitCode, formatSummary, processMessageRows } from "./lib/gmail-ata-processing.mjs";
 import { createDelegatedGmailAuth } from "./lib/gmail-delegated-auth.mjs";
 import { prepareDelegatedRun } from "./lib/gmail-mailbox-run.mjs";
+import {
+  GMAIL_RETRY_CONFIG,
+  formatBlockedMessage,
+  readRateLimitGate,
+  recordRateLimitGate,
+} from "./lib/gmail-rate-limit.mjs";
 
 // Modo de autenticação: PADRÃO = OAUTH_USUARIO (histórico). DOMAIN_DELEGATION é opt-in e passa pela MESMA porta por
 // caixa do coletor (controle + lista da obra + aceite individual + período), falhando fechado sem a tabela de controles.
@@ -125,6 +131,13 @@ async function recordUnavailable(row) {
   unavailableCounts.set(row.id, attempt);
 }
 
+// Portão de cota (incidente 01/12/2026): se o Google pediu espera, encerra sem nenhuma chamada ao Gmail.
+const rateLimitGate = await readRateLimitGate({ supabase, projectId: PROJECT_ID, mailbox });
+if (rateLimitGate.blocked) {
+  console.log(formatBlockedMessage(rateLimitGate, mailbox));
+  process.exit(0);
+}
+
 let auth;
 if (DELEGATION) {
   const decision = await prepareDelegatedRun({ supabase, projectId: PROJECT_ID, mailbox, mode: "collect" });
@@ -144,7 +157,7 @@ if (DELEGATION) {
   );
   auth.setCredentials({ refresh_token: required("GOOGLE_GMAIL_INBOUND_REFRESH_TOKEN") });
 }
-const gmail = google.gmail({ version: "v1", auth });
+const gmail = google.gmail({ version: "v1", auth, retryConfig: GMAIL_RETRY_CONFIG });
 
 const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
@@ -210,6 +223,22 @@ const summary = await processMessageRows({
   knownUnavailableIds,
   recordUnavailable,
 });
+
+if (summary.rateLimit) {
+  // A execução parou na primeira recusa por cota (nenhuma chamada depois dela). Grava o portão para as próximas.
+  const retryAfter = await recordRateLimitGate({
+    supabase,
+    projectId: PROJECT_ID,
+    mailbox,
+    error: summary.rateLimit.error,
+    operation: summary.rateLimit.operation,
+  });
+  console.error(
+    `::error::[gmail-ata-worker] Gmail recusou por cota em ${summary.rateLimit.operation}; execucao interrompida. ` +
+      `Nenhuma chamada ao Google ate ${retryAfter.toISOString()}.`
+  );
+  delete summary.rateLimit.error;
+}
 
 console.log(JSON.stringify({ projectId: PROJECT_ID, ...summary }));
 console.log(formatSummary(summary));

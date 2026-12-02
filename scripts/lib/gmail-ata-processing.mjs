@@ -16,8 +16,21 @@
 //                                 403, limite 429, servidor 5xx, rede,
 //                                 banco/storage...)
 //
+// Cota (429 / 403 rateLimitExceeded, incidente 01/12/2026): a PRIMEIRA recusa interrompe a execução inteira —
+// nenhuma chamada adicional ao Gmail (nem para os demais anexos da mesma mensagem). O resumo devolve
+// `rateLimit: { operation, error }` para o worker gravar o portão de espera.
+//
 // Esta correção NÃO recupera o conteúdo inacessível: a mensagem/anexo
 // ausente continua ausente e será tentado de novo na próxima execução.
+
+import { isGmailRateLimitError } from "./gmail-rate-limit.mjs";
+
+export class GmailRateLimitStopError extends Error {
+  constructor() {
+    super("Execucao interrompida por cota do Gmail.");
+    this.name = "GmailRateLimitStopError";
+  }
+}
 
 /**
  * Lê o status HTTP como a biblioteca o expõe. Em gaxios 7 (googleapis 176)
@@ -85,9 +98,16 @@ export async function processMessageRows({
     attachmentsSeen: 0,
     attachmentsIngested: 0,
     atasPromoted: 0,
+    // Downloads reais pedidos ao Google. Com a deduplicação por assinatura, anexo já ingerido não é baixado de novo.
+    attachmentsDownloaded: 0,
+  };
+
+  const stopForRateLimit = (operation, error) => {
+    summary.rateLimit ??= { operation, error };
   };
 
   for (const row of rows) {
+    if (summary.rateLimit) break;
     if (!planningEmails.has(String(row.from_address ?? "").trim().toLowerCase())) continue;
     summary.scanned += 1;
 
@@ -145,6 +165,9 @@ export async function processMessageRows({
         receivedAt: row.sent_at,
         parts,
         downloadAttachmentBytes: async (part) => {
+          // Depois da primeira recusa por cota, nenhum outro anexo é pedido ao Google.
+          if (summary.rateLimit) throw new GmailRateLimitStopError();
+          summary.attachmentsDownloaded += 1;
           try {
             const response = await gmail.users.messages.attachments.get({
               userId: "me",
@@ -153,6 +176,7 @@ export async function processMessageRows({
             });
             return decodeBase64Url(response.data.data);
           } catch (downloadError) {
+            if (isGmailRateLimitError(downloadError)) stopForRateLimit("gmail.attachments.get", downloadError);
             downloadErrors.set(part.gmailAttachmentId, downloadError);
             if (getHttpStatus(downloadError) === 404) throw new MissingGmailAttachmentError();
             throw downloadError;
@@ -166,6 +190,8 @@ export async function processMessageRows({
         if (result.status === "FAILED") {
           rowIncomplete = true;
           const downloadError = downloadErrors.get(result.gmailAttachmentId);
+          // Anexo não pedido ao Google porque a execução já parou por cota: não é falha nova, só fica pendente.
+          if (!downloadError && summary.rateLimit) continue;
           if (downloadError && getHttpStatus(downloadError) === 404) {
             summary.missingAttachment += 1;
             warn(
@@ -205,6 +231,7 @@ export async function processMessageRows({
       // Mensagem só conta como processada quando nenhum anexo faltou/falhou.
       if (!rowIncomplete) summary.processed += 1;
     } catch (rowError) {
+      if (isGmailRateLimitError(rowError)) stopForRateLimit(operation, rowError);
       summary.failures += 1;
       logError(
         `[gmail-ata-worker] falha: recordId=${row.id} operation=${operation} ` +
@@ -221,7 +248,9 @@ export function formatSummary(summary) {
     `Resumo: ${summary.processed} processada(s) de ${summary.scanned} examinada(s); ` +
     `${summary.skippedMissingMessage} ignorada(s) por mensagem ausente; ` +
     `${summary.skippedKnownUnavailable ?? 0} pendente(s) permanente(s) por indisponibilidade ja registrada (sem nova chamada); ` +
+    `${summary.attachmentsDownloaded ?? 0} anexo(s) baixado(s) do Gmail; ` +
     `${summary.missingAttachment} anexo(s) ausente(s); ${summary.failures} falha(s). ` +
+    (summary.rateLimit ? `Interrompida por cota do Gmail em ${summary.rateLimit.operation}. ` : "") +
     `Codigo de saida: ${computeExitCode(summary)} (1 se falhas>0 ou anexos ausentes>0; ` +
     `mensagens ausentes isoladas nao falham o job).`
   );
