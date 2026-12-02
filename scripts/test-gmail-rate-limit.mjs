@@ -553,7 +553,15 @@ await check("worker: estado lido antes da autenticação; grava o estado ao para
 
 await check("supervisão: Diretoria com cópia ao CRM, sem a Carla, um e-mail por incidente", () => {
   const route = read("apps/web/app/api/cron/system-health/route.ts");
-  assert.match(route, /ADMIN_RECIPIENTS = \["reynaldo@axion\.com\.br", "crm@axion\.com\.br"\]/);
+  // Destinatário: Reynaldo. CRM em cópia obrigatória: ou listado na rota (antes da #250) ou pelo perfil do piloto (#250),
+  // nunca nos dois (evita e-mail duplicado ao CRM).
+  const listed = /ADMIN_RECIPIENTS = ["reynaldo@axion.com.br", "crm@axion.com.br"]/.test(route);
+  const only = /ADMIN_RECIPIENTS = ["reynaldo@axion.com.br"]/.test(route);
+  assert.ok(listed !== only, "ADMIN_RECIPIENTS deve ser reynaldo (+crm só se o perfil do piloto não o incluir)");
+  if (only) {
+    const profile = read("apps/web/lib/email/project-pilot-profile.ts");
+    assert.match(profile, /ACC_PILOT_INSTITUTIONAL_ADDRESS = "crm@axion.com.br"/);
+  }
   assert.doesNotMatch(route, /carla@/);
   assert.match(route, /fingerprint/);
 });
