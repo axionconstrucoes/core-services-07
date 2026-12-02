@@ -103,6 +103,9 @@ export async function getDashboardVisualData(projectId: string, searchParams: { 
           hasEmailAccount: Boolean(ingestionConfig?.emailAccountId),
           hasClientDomain: clientDomains.length > 0,
           accountStatus: linkedAccount?.status ?? null,
+          syncHealth: storedEmailIntegration
+            ? { status: storedEmailIntegration.status, lastConnectionError: storedEmailIntegration.lastConnectionError ?? null }
+            : null,
         });
   // ESG/SSMA: o STATUS da integração externa não é promovido por registros internos; só o RÓTULO informa que o módulo SSMA está operacional
   // (ver resolve-esg-ssma-display-status.ts).

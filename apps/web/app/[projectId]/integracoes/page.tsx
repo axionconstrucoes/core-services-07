@@ -152,7 +152,7 @@ export default async function IntegracoesPage({
           const config = configs.find((item) => item.sourceType === source.type);
 
           if (source.type === "EMAIL") {
-            return <EmailIntegrationCard key={source.type} source={source} config={ingestionConfig} accounts={accounts} />;
+            return <EmailIntegrationCard key={source.type} source={source} config={ingestionConfig} accounts={accounts} health={config ?? null} />;
           }
 
           return (
