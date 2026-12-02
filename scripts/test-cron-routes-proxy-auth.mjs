@@ -298,6 +298,13 @@ check("29. watchdog: segredo dedicado só na rota system-health; SSMA/riscos con
   const r = req({ authorization: "Bearer wd-segredo" });
   assert(isCronRequestAuthorized(r, "wd-segredo") === true && isCronRequestAuthorized(r, "ssma-segredo") === false && isCronRequestAuthorized(r, undefined) === false);
 });
+check("30. system-health ?authCheck=1: responde 200 após autenticar e ANTES de banco/e-mail (sem efeito operacional)", () => {
+  const src = readSource(ROUTES.health);
+  const iAuth = src.indexOf("SYSTEM_HEALTH_WATCHDOG_SECRET_ENV])");
+  const iCheck = src.indexOf('searchParams.get("authCheck") === "1"');
+  assert(iAuth > 0 && iCheck > iAuth, "authCheck só depois da autenticação");
+  assert(iCheck < src.indexOf("createSupabaseAdminClient()") && iCheck < src.indexOf("deliverSystemHealthIncident("), "authCheck antes de banco e e-mail");
+});
 
 console.log("");
 console.log(`Resultado: ${passed} OK, ${failed} FAIL`);

@@ -32,6 +32,9 @@ export async function GET(request: Request) {
     return Response.json({ error: "Não autorizado." }, { status: 401 });
   }
 
+  // Validação de credencial SEM efeito operacional: responde logo após a autenticação (sem banco, e-mail ou outbox).
+  if (new URL(request.url).searchParams.get("authCheck") === "1") return Response.json({ authCheck: true }, { status: 200 });
+
   const admin = createSupabaseAdminClient();
   const nowIso = new Date().toISOString();
   const { data: integrations, error } = await admin
