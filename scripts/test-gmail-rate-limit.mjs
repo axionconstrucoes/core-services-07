@@ -566,6 +566,31 @@ await check("supervisão: Diretoria com cópia ao CRM, sem a Carla, um e-mail po
   assert.match(route, /fingerprint/);
 });
 
+const { applyProjectPilotProfile, WEG_PROJECT_ID } = await import("../apps/web/lib/email/project-pilot-profile");
+await check("destinatários: UM envio à Diretoria (reynaldo) e UMA cópia ao CRM; CRM nunca é destinatário próprio; sem Bcc", () => {
+  const route = read("apps/web/app/api/cron/system-health/route.ts");
+  const match = route.match(/ADMIN_RECIPIENTS = \[([^\]]*)\]/);
+  assert.ok(match, "ADMIN_RECIPIENTS não encontrado");
+  const recipients = match[1].split(",").map((s) => s.trim().replace(/"/g, "")).filter(Boolean);
+  assert.ok(recipients.includes("reynaldo@axion.com.br"));
+  assert.ok(!recipients.some((r) => r.includes("carla")));
+  const env = { ACC_PROJECT_PILOT_PROJECT_ID: WEG_PROJECT_ID, ACC_PROJECT_PILOT_SENDER: "crm@axion.com.br" };
+  // Cada destinatário lógico vira uma mensagem; o perfil do piloto adiciona o CRM em Cc. Conta o que o CRM recebe.
+  let crmCopies = 0;
+  let crmAsTo = 0;
+  for (const to of recipients) {
+    if (to === "crm@axion.com.br") { crmAsTo += 1; continue; } // o perfil proíbe/duplicaria; contado para falhar o teste
+    const routed = applyProjectPilotProfile({ to, subject: "s", text: "t", pilot: { projectId: WEG_PROJECT_ID } }, env);
+    assert.equal(routed.to, to);
+    assert.deepEqual(routed.cc, ["crm@axion.com.br"]);
+    assert.equal(routed.input.bcc, undefined);
+    crmCopies += routed.cc.length;
+  }
+  assert.equal(recipients.filter((r) => r === "reynaldo@axion.com.br").length, 1, "um único envio à Diretoria");
+  assert.equal(crmAsTo, 0, "CRM não pode ser destinatário lógico: receberia a cópia e um envio próprio");
+  assert.equal(crmCopies, 1, "exatamente uma cópia ao CRM");
+});
+
 const { resolveEmailIntegrationDisplayStatus } = await import("../apps/web/lib/ui/resolve-integration-display-status");
 await check("painel: com falha vigente o e-mail NÃO aparece como Ativo; após recuperação volta a Ativo", () => {
   const base = { configEnabled: true, hasEmailAccount: true, hasClientDomain: true, accountStatus: "CONNECTED" };
