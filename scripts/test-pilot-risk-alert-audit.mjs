@@ -490,11 +490,11 @@ await check("S8. Projetos isolados: policies por is_project_member; RPC checa me
 // ================================================================== CRON / WORKFLOW
 const WORKFLOW = ".github/workflows/weekly-schedule-email-ingestion.yml";
 const cronStep = () => readSource(WORKFLOW).split("  risk-alerts:")[1] ?? "";
-await check("W1. vercel.json tem exatamente dois crons, ambos preservados; risk-alerts fora; rota continua existindo", () => {
+await check("W1. vercel.json mantém só o digest semanal; system-health e risk-alerts fora (agendador único = pg_cron); rotas continuam existindo", () => {
   const vercel = JSON.parse(readSource("apps/web/vercel.json"));
-  assert(vercel.crons.length === 2);
+  assert(vercel.crons.length === 1);
   assert(vercel.crons[0].path === "/api/cron/weekly-alert-digest" && vercel.crons[0].schedule === "0 10 * * 3");
-  assert(vercel.crons[1].path === "/api/cron/system-health" && vercel.crons[1].schedule === "30 10 * * *");
+  assert(!vercel.crons.some((c) => c.path === "/api/cron/system-health"), "system-health: agendador único é o pg_cron (acc-system-health, 15 min), sem cron da Vercel");
   assert(!vercel.crons.some((c) => c.path === "/api/cron/risk-alerts"));
   const route = readSource("apps/web/app/api/cron/risk-alerts/route.ts");
   assert(route.includes("export async function GET(request: Request)") && route.includes("runRiskAlertCycle("));

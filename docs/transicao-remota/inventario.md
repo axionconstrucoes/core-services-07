@@ -48,7 +48,7 @@ Claude/Supabase/Vercel). O que o notebook faz hoje é apenas **desenvolvimento e
 | Construmanager (metadados) | `construmanager-content-ingestion.yml` (+ watchdog, validações manuais) | `17 */6 * * *` | Supabase, `CONSTRUMANAGER_{LOGIN,PASSWORD,BASE_URL}`; vars `CONSTRUMANAGER_*` | Validações são `workflow_dispatch`. |
 | Diário de Obra | `diario-de-obra-sync.yml` (+ watchdog, validação) | `43 0 * * *` | Supabase, `DIARIO_DE_OBRA_API_TOKEN`; vars `DIARIO_DE_OBRA_{PROJECT_ID,OBRA_ID,SYNC_ENABLED}` | |
 | Resumo semanal de riscos | **Vercel Cron** (`apps/web/vercel.json`) → `/api/cron/weekly-alert-digest` | `0 10 * * 3` | `CRON_SECRET` | |
-| Saúde do sistema | **Vercel Cron** → `/api/cron/system-health` | `30 10 * * *` | `CRON_SECRET` | |
+| Saúde do sistema | **pg_cron `acc-system-health`** → `/api/cron/system-health` | `7-59/15 * * * *` | `CRON_SECRET` | |
 | Ciclo de alertas de risco | rota `/api/cron/risk-alerts` (chamada pelo workflow semanal) | — | `ACC_RISK_ALERTS_CRON_SECRET` | |
 
 Não há daemon, serviço Windows nem worker permanente neste computador.
