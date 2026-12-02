@@ -5,14 +5,16 @@
 -- destinatário na outbox (acc_system_health_alert_deliveries) e encerramento condicional (status = OPEN). Rodar a cada
 -- 15 min não gera e-mail repetido; incidentes já notificados são pulados.
 --
--- Autenticação: Bearer do segredo `acc_cron_secret` (mesmo CRON_SECRET da rota ssma-notifications), lido do Vault por
--- acc_scheduler_call_route; a rota recusa chamadas sem o segredo (401). Sem segredo/URL base, a função retorna sem chamar.
+-- Autenticação: Bearer do segredo `acc_system_health_cron_secret` (Vault), que deve conter o MESMO valor do CRON_SECRET da Vercel:
+-- a rota system-health aceita só CRON_SECRET (credenciais do agendador isoladas por rota; testes 24/25 de test-cron-routes-proxy-auth).
+-- O valor é gravado manualmente no SQL Editor, nunca nesta migration. Sem o segredo, acc_scheduler_call_route retorna sem chamar
+-- (o watchdog acusa NO_RECENT_SUCCESS). A rota recusa chamadas sem o segredo (401).
 --
 -- O job nasce DESLIGADO (preserva as pausas autorizadas). Ativação, com registro na auditoria, é passo separado:
 --   select cron.alter_job((select jobid from cron.job where jobname = 'acc-system-health'), active := true);
 
 insert into public.acc_scheduler_heartbeats (job, kind, target, secret_name, expected_interval, start_grace, max_run) values
-  ('system-health', 'VERCEL_ROUTE', '/api/cron/system-health', 'acc_cron_secret', interval '15 minutes', interval '5 minutes', interval '5 minutes')
+  ('system-health', 'VERCEL_ROUTE', '/api/cron/system-health', 'acc_system_health_cron_secret', interval '15 minutes', interval '5 minutes', interval '5 minutes')
 on conflict (job) do nothing;
 
 do $sched$
