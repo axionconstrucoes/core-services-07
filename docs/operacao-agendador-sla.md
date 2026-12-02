@@ -242,6 +242,7 @@ select cron.schedule('acc-ssma-notifications','3-59/5 * * * *',$$select public.a
 | `acc_github_actions_dispatch_token` | PAT fine-grained | só `axionconstrucoes/core-services-07`; "Actions: Read and write" (+ "Metadata: Read", obrigatória); nada de Contents, Secrets ou Variables | SQL Editor do Supabase: `select vault.create_secret('<valor>','acc_github_actions_dispatch_token');` | validade de 90 dias; trocar com `vault.update_secret` antes de vencer. Token inválido aparece como `DISPATCH_FAILED` (`DISPATCH_HTTP_401`/`403`) |
 | `acc_risk_alerts_cron_secret` | = `ACC_SCHEDULER_RISK_CRON_SECRET` (Vercel Production) | só a rota de riscos, sem os modos manuais | Vault (mesmo comando) | sincronizar Vercel e Vault; divergência gera `ROUTE_HTTP_401` |
 | `acc_cron_secret` | = `ACC_SCHEDULER_SSMA_CRON_SECRET` (Vercel Production) | só a rota de SSMA | Vault | idem |
+| `acc_system_health_watchdog_secret` | = `ACC_SYSTEM_HEALTH_WATCHDOG_SECRET` (Vercel Production) | só a rota `system-health` (valor distinto do `CRON_SECRET`; a rota ainda aceita `CRON_SECRET` para o Vercel Cron manual) | Vault | sincronizar Vercel e Vault; heartbeat `system-health.secret_name` aponta para este segredo |
 | `acc_app_base_url` | `https://acc.axion.com.br` | não é segredo | Vault | só se o domínio mudar (só `https` é aceito) |
 
 ## 9. Consumo estimado

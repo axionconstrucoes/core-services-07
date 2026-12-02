@@ -10,6 +10,8 @@ import { timingSafeEqual } from "node:crypto";
 export const RISK_ALERTS_CRON_SECRET_ENV = "ACC_RISK_ALERTS_CRON_SECRET";
 export const SCHEDULER_RISK_CRON_SECRET_ENV = "ACC_SCHEDULER_RISK_CRON_SECRET";
 export const SCHEDULER_SSMA_CRON_SECRET_ENV = "ACC_SCHEDULER_SSMA_CRON_SECRET";
+/** Segredo DEDICADO do watchdog do system-health (= Vault acc_system_health_watchdog_secret); só vale nessa rota. */
+export const SYSTEM_HEALTH_WATCHDOG_SECRET_ENV = "ACC_SYSTEM_HEALTH_WATCHDOG_SECRET";
 
 export function isCronRequestAuthorized(request: Pick<Request, "headers">, cronSecret: string | undefined): boolean {
   const expectedSecret = cronSecret?.trim();
