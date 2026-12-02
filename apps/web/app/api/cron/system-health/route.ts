@@ -8,10 +8,10 @@ import { processIntegrationRecoveries } from "@/lib/system-health/recovery";
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
-// Diretoria (Reynaldo) com cópia de controle para o CRM (decisão do proprietário, piloto WEG REV.05). Carla está
-// temporariamente fora do piloto e não recebe alertas técnicos. Agrupamento: um e-mail por incidente (impressão
-// digital estável de source_type + status + mensagem), nunca um por tentativa.
-const ADMIN_RECIPIENTS = ["reynaldo@axion.com.br", "crm@axion.com.br"];
+// Cadastro oficial do piloto WEG (27/11/2026): alerta técnico vai à Diretoria (Reynaldo, administrador e supervisão de todos os
+// pilares). crm@axion.com.br recebe a cópia institucional obrigatória pelo perfil do projeto piloto — não é destinatário lógico.
+// Um e-mail por incidente (impressão digital estável), nunca um por tentativa. Carla (FINANCEIRO) não recebe falhas técnicas de integração.
+const ADMIN_RECIPIENTS = ["reynaldo@axion.com.br"];
 
 function sanitize(value: unknown): string {
   return String(value ?? "Falha de integração sem detalhe")
