@@ -76,6 +76,7 @@ await check("situação do aceite e da conexão têm rótulos distintos", () => 
   eq(notice.authorizationStatusLabel("AUTORIZADO"), "Autorizado", "aceite");
   eq(notice.connectionStatusLabel("CONNECTED"), "Conta conectada", "conexão");
   eq(notice.connectionStatusLabel("NOT_CONNECTED"), "Conta não conectada", "não conectada");
+  eq(notice.connectionStatusLabel("REGISTERED_UNVERIFIED"), "Conta cadastrada (conexão não comprovada)", "cadastro sem sincronização não é chamado de conectado");
   eq(notice.connectionStatusLabel(null), "Conta não registrada no ACC", "sem registro");
 });
 

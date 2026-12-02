@@ -54,8 +54,12 @@ async function connectionStatuses(accountEmails: string[]): Promise<Map<string, 
   const result = new Map<string, string>();
   if (accountEmails.length === 0) return result;
   const supabase = await createSupabaseServerClient();
-  const { data } = await supabase.from("email_accounts").select("email_address, status").in("email_address", accountEmails);
-  for (const row of data ?? []) result.set(row.email_address as string, row.status as string);
+  const { data } = await supabase.from("email_accounts").select("email_address, status, last_sync_at").in("email_address", accountEmails);
+  // CONNECTED sem nenhuma sincronização registrada é só cadastro: a conexão técnica não está comprovada (incidente 01/12/2026).
+  for (const row of data ?? []) {
+    const status = row.status as string;
+    result.set(row.email_address as string, status === "CONNECTED" && !row.last_sync_at ? "REGISTERED_UNVERIFIED" : status);
+  }
   return result;
 }
 
