@@ -157,6 +157,13 @@
       "migrations": [
         "20261212100000_watchdog_project_resolution"
       ]
+    },
+    {
+      "id": "O",
+      "nome": "Watchdog de 15 min do system-health via pg_cron: heartbeat system-health e job acc-system-health, criado DESATIVADO (ativacao so apos gravar o segredo acc_system_health_cron_secret no Vault e validar a rota). Cauda apos N (ultima onda); ja aplicada em producao em 02/12/2026 com o job desligado. Rollback transacional em supabase/rollbacks.",
+      "migrations": [
+        "20261215100000_system_health_pg_cron"
+      ]
     }
   ],
   "adiadas": [
