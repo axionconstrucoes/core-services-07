@@ -153,7 +153,7 @@ export async function deliverVersionReviewNotifications(admin: Admin, reviewId: 
 
 export async function deliverSystemHealthIncident(
   admin: Admin,
-  incident: { id: string; projectId: string; projectName: string; sourceType: string; summary: string },
+  incident: { id: string; projectId: string; projectName: string; sourceType: string; summary: string; kind?: "FALHA" | "RECUPERACAO" },
   recipients: readonly string[],
   nowIso = new Date().toISOString()
 ): Promise<InformativeDeliverySummary> {
@@ -161,7 +161,7 @@ export async function deliverSystemHealthIncident(
     store: createInformativeDeliveryStore(admin, { table: "acc_system_health_alert_deliveries", eventColumn: "incident_id", extra: { project_id: incident.projectId } }, incident.id),
     recipients: recipients.map((email) => ({ email, name: null })),
     nowIso,
-    label: `Falha operacional ${incident.sourceType}`,
+    label: `${incident.kind === "RECUPERACAO" ? "Recuperação" : "Falha operacional"} ${incident.sourceType}`,
     audit: auditWriter(admin, incident.projectId, "PROJECT_INTEGRATION", `${incident.projectId}:${incident.sourceType}`),
     deliverMessage: async (recipient) => {
       const result = await sendSystemHealthAlertEmail({
@@ -171,6 +171,7 @@ export async function deliverSystemHealthIncident(
         summary: incident.summary,
         auditUrl: `${getAppBaseUrl()}/${incident.projectId}/auditoria?tipo=INTEGRACOES`,
         projectId: incident.projectId,
+        kind: incident.kind ?? "FALHA",
       });
       return { provider: result.provider, providerMessageId: result.providerMessageId, sentAt: result.sentAt };
     },

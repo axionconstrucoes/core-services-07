@@ -52,7 +52,25 @@ export function buildSystemHealthAlertContent(input: {
   auditUrl: string;
   footer: string;
   logos: AlertLogoAvailability;
+  /** RECUPERACAO: confirmação única de que a integração voltou a operar (incidente 01/12/2026). */
+  kind?: "FALHA" | "RECUPERACAO";
 }): BuiltInformativeEmail {
+  if (input.kind === "RECUPERACAO") {
+    return buildInformativeAlertEmail({
+      nature: classifyInformativeAlert("SYSTEM_HEALTH"),
+      recipientName: null,
+      projectName: input.projectName,
+      severity: "BAIXA",
+      areaLabel: "Supervisão operacional",
+      title: "Integração recuperada",
+      description: input.summary,
+      details: [{ label: "Fonte", value: input.sourceType }],
+      consultLink: { label: "CONSULTAR AUDITORIA", url: input.auditUrl },
+      footer: input.footer,
+      logos: input.logos,
+      subject: `🟢 ACC - INTEGRAÇÃO RECUPERADA - ${input.sourceType} - ${input.projectName} (INFORMATIVO)`,
+    });
+  }
   return buildInformativeAlertEmail({
     nature: classifyInformativeAlert("SYSTEM_HEALTH"),
     recipientName: null,

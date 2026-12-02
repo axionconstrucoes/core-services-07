@@ -37,7 +37,7 @@ export async function getUserIntegrationEvidence(supabase: SupabaseClient, proje
     count(supabase.from("emails").select("id", { count: "exact", head: true }).eq("project_id", projectId).eq("provider", "GMAIL").is("mailbox_address", null)),
     supabase.from("project_email_ingestion_configs").select("id,enabled,window_mode,custom_start_at,custom_end_at,monitoring_started_at,last_sync_at").eq("project_id", projectId).maybeSingle(),
     supabase.from("project_weekly_schedule_ingestion_configs").select("pilot_recipient_allowlist_user_ids").eq("project_id", projectId).maybeSingle(),
-    supabase.from("project_integrations").select("status").eq("project_id", projectId).eq("source_type", "EMAIL").maybeSingle(),
+    supabase.from("project_integrations").select("status,last_connection_error").eq("project_id", projectId).eq("source_type", "EMAIL").maybeSingle(),
     count(supabase.from("emails").select("id", { count: "exact", head: true }).eq("project_id", projectId).is("provider", null).is("mailbox_address", null)),
   ]);
   if (auth.error) warnings.push("Não foi possível conferir os aceites individuais.");
@@ -84,6 +84,7 @@ export async function getUserIntegrationEvidence(supabase: SupabaseClient, proje
     customStartAt: (ingestionConfig.data.custom_start_at as string) ?? null, customEndAt: (ingestionConfig.data.custom_end_at as string) ?? null,
     monitoringStartedAt: (ingestionConfig.data.monitoring_started_at as string) ?? null, lastSyncAt: (ingestionConfig.data.last_sync_at as string) ?? null,
     integrationStatus: emailIntegration.error ? null : ((emailIntegration.data?.status as string) ?? null),
+    lastConnectionError: emailIntegration.error ? null : ((emailIntegration.data?.last_connection_error as string | null) ?? null),
   } : null;
   const shared = await getSharedEvidence(supabase, projectId, warnings);
   return {
