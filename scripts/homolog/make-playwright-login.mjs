@@ -2,8 +2,9 @@
 // REV.07.5 — gera (fora do repositório) um snippet Playwright que injeta a sessão de um usuário SINTÉTICO do acc-homolog nos cookies do app local.
 // Os tokens vão direto para o arquivo de saída (nunca impressos). Uso: node make-playwright-login.mjs <A|B|C> <saida.js> [urlDestino]
 import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 const [who, out, dest] = process.argv.slice(2);
-const users = JSON.parse(readFileSync("C:/VIBE/axion-homolog-secrets/.synthetic-users.json", "utf8"));
+const users = JSON.parse(readFileSync(path.join(process.env.HOMOLOG_SECRETS_DIR ?? "", ".synthetic-users.json"), "utf8"));
 const emails = { A: "jwt-teste-membro@homolog.invalid", B: "jwt-teste-membro-5dfbe414@homolog.invalid", C: "jwt-teste-sem-vinculo@homolog.invalid" };
 const ref = "gtadbeaevxglrqkhcwfz";
 const r = await fetch(`https://${ref}.supabase.co/auth/v1/token?grant_type=password`, { method: "POST", headers: { apikey: "sb_publishable_2afc9OVUE1bnGkn7aV6CNw_z_cRI9oo", "Content-Type": "application/json" }, body: JSON.stringify({ email: emails[who], password: users[who].password }) });

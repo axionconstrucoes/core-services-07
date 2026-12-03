@@ -1,8 +1,9 @@
 // REV.07.5 — segurança ponta a ponta do endpoint parcial contra o app LOCAL (acc-homolog): sessões de usuários SINTÉTICOS; tokens nunca impressos.
 // Uso: node scripts/homolog/e2e-security-batch.mjs <batchId> <eventId1> <eventId2> [saida.json]
 import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 const [batchId, e1, e2, out] = process.argv.slice(2);
-const users = JSON.parse(readFileSync("C:/VIBE/axion-homolog-secrets/.synthetic-users.json", "utf8"));
+const users = JSON.parse(readFileSync(path.join(process.env.HOMOLOG_SECRETS_DIR ?? "", ".synthetic-users.json"), "utf8"));
 const emails = { A: "jwt-teste-membro@homolog.invalid", B: "jwt-teste-membro-5dfbe414@homolog.invalid", C: "jwt-teste-sem-vinculo@homolog.invalid" };
 const ref = "gtadbeaevxglrqkhcwfz", PK = "sb_publishable_2afc9OVUE1bnGkn7aV6CNw_z_cRI9oo", APP = "http://localhost:3000";
 async function cookieFor(w) { const r = await fetch(`https://${ref}.supabase.co/auth/v1/token?grant_type=password`, { method: "POST", headers: { apikey: PK, "Content-Type": "application/json" }, body: JSON.stringify({ email: emails[w], password: users[w].password }) }); const s = await r.json(); return `sb-${ref}-auth-token=base64-${Buffer.from(JSON.stringify(s)).toString("base64url")}`; }
