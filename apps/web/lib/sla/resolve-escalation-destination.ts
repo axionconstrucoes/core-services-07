@@ -43,7 +43,11 @@ export function resolveEscalationDestination(
   options: ResolveEscalationOptions = {}
 ): ResolvedEscalationDestination {
   const owner = options.actionResponsibleUserId ?? responsibles?.responsibleDirectUserId ?? null;
-  const valid = (userId: string | null | undefined): userId is string => Boolean(userId) && userId !== owner;
+  // Piloto de um único humano (N1 = N2 = N3 configurados EXPLICITAMENTE para a mesma pessoa; fixture aprovada de test-pilot-delivery-override):
+  // o auto-escalonamento é a configuração desejada e continua permitido. Sem nível superior configurado (ou Diretoria = responsável sem Gestor),
+  // o destino seria o próprio responsável: escalonamento circular, bloqueado.
+  const singleHumanPilot = Boolean(owner) && responsibles?.escalation1UserId === owner && responsibles?.boardUserId === owner;
+  const valid = (userId: string | null | undefined): userId is string => Boolean(userId) && (userId !== owner || singleHumanPilot);
 
   if (recommendedLevel === "ESCALAO_1") {
     if (valid(responsibles?.escalation1UserId)) {
