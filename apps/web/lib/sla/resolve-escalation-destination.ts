@@ -17,6 +17,14 @@ export interface ResolveEscalationOptions {
   actionResponsibleUserId?: string | null;
   /** Nível atual da ação antes do escalonamento — evita repetir o e-mail quando Gestor e Diretoria são a mesma pessoa. */
   currentLevel?: SlaEscalationLevel;
+  /**
+   * Alternativa B (REV.07.3; recomendada para ratificação; padrão = false = alternativa A, comportamento aprovado do piloto):
+   * quando Gestor e Diretoria são a mesma pessoa e o Gestor já foi notificado, NÃO envia a segunda mensagem equivalente.
+   * O escalonamento e a auditoria continuam; agravamento real (prazo contratual perdido, nova evidência) continua notificando.
+   */
+  suppressEquivalentRecipient?: boolean;
+  /** Motivo do escalonamento (distingue agravamento real de mera passagem de prazo). */
+  reason?: string | null;
 }
 
 /**
@@ -53,8 +61,13 @@ export function resolveEscalationDestination(
     // escalation_2_user_id (legado) é ignorado: novos fluxos nunca criam ESCALAO_2.
     const board = responsibles?.boardUserId ?? null;
     if (!valid(board)) return { level: "DIRETORIA", userId: null, limitReached: true };
-    // Gestor = Diretoria (mesma pessoa): comportamento APROVADO do piloto mantido — uma mensagem por etapa, com rótulos distintos
-    // (test-pilot-level-overrides, caso 6). A supressão do segundo e-mail (REV.07.2 §16.3) fica como DECISÃO PENDENTE do proprietário.
+    // Gestor = Diretoria (mesma pessoa). Alternativa A (padrão, aprovada no piloto): uma mensagem por etapa, rótulos distintos
+    // (test-pilot-level-overrides, caso 6). Alternativa B (opt-in): suprime a segunda mensagem equivalente.
+    const sameAsLevel2 = options.currentLevel === "ESCALAO_1" && responsibles?.escalation1UserId === board;
+    const realWorsening = options.reason === "CONTRACTUAL_DEADLINE_MISSED" || options.reason === "NEW_EVIDENCE_INCREASED_RISK";
+    if (options.suppressEquivalentRecipient && sameAsLevel2 && !realWorsening) {
+      return { level: "DIRETORIA", userId: null, sameRecipientAsPreviousLevel: true };
+    }
     return { level: "DIRETORIA", userId: board };
   }
 
