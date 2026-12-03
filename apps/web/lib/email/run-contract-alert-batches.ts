@@ -8,6 +8,7 @@ import { loadEventAlertContexts } from "../alerts/load-event-alert-context";
 import { loadReviewedEventSeverities } from "../risk-classification/reviewed-severity";
 import { getAppBaseUrl } from "../app-base-url";
 import { createCapacityGate } from "./get-email-provider";
+import { planBatchChunks } from "./templates/contract-alert-batch-split";
 import { createAndSendContractAlertBatch, type ContractAlertBatchSourceItem } from "./create-and-send-contract-alert-batch";
 
 type SlaActionRow = {
@@ -236,71 +237,76 @@ export async function runContractAlertBatches(): Promise<ContractAlertBatchRunRe
       continue;
     }
 
-    const groupEventIds = groupActions.map((action) => action.related_event_id);
+    // REV.07.5: divide o grupo por tamanho (8 itens / 80 KB de HTML renderizado) ANTES de reivindicar; um claim e um lote por parte (nenhum alerta perdido; críticos na PARTE 1).
+    const chunks = planBatchChunks(items, { projectName: items[0]?.projectName ?? "", recipientName: null, baseUrlLength: baseUrl.length });
+    for (const [partIndex, chunk] of chunks.entries()) {
+      const groupEventIds = chunk.map((item) => item.eventId);
 
-    // Portão do governador (doc 35) ANTES de reivindicar os eventos: adiado por limite => eventos continuam disponíveis para a próxima janela.
-    if (!(await capacityGate({ type: "CONTRACT_ALERT_BATCH", projectId: first.project_id }))) {
-      result.groupsSkipped += 1;
-      continue;
-    }
-
-    const { data: claimGroupId, error: claimError } = await admin.rpc(
-      "claim_contract_alert_batch_events",
-      {
-        p_event_ids: groupEventIds,
-        p_project_id: first.project_id,
-        p_responsible_user_id: first.responsible_user_id,
+      // Portão do governador (doc 35) ANTES de reivindicar os eventos: adiado por limite => eventos continuam disponíveis para a próxima janela.
+      if (!(await capacityGate({ type: "CONTRACT_ALERT_BATCH", projectId: first.project_id }))) {
+        result.groupsSkipped += 1;
+        continue;
       }
-    );
 
-    if (claimError) {
-      result.groupsFailed += 1;
-      continue;
-    }
+      const { data: claimGroupId, error: claimError } = await admin.rpc(
+        "claim_contract_alert_batch_events",
+        {
+          p_event_ids: groupEventIds,
+          p_project_id: first.project_id,
+          p_responsible_user_id: first.responsible_user_id,
+        }
+      );
 
-    if (!claimGroupId) {
-      result.groupsSkipped += 1;
-      result.eventsSkippedAsConcurrentClaim += groupEventIds.length;
-      continue;
-    }
-
-    try {
-      const sent = await createAndSendContractAlertBatch({
-        projectId: first.project_id,
-        recipientUserId: first.responsible_user_id,
-        deliveryEmail: configByProjectId.get(first.project_id)?.pilot_delivery_override_email ?? undefined,
-        items,
-      });
-
-      const { error: claimSentError } = await admin
-        .from("contract_alert_batch_dispatch_claims")
-        .update({
-          state: "SENT",
-          batch_id: sent.batchId,
-          failure_reason: null,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("claim_group_id", claimGroupId)
-        .eq("state", "CLAIMED");
-
-      if (claimSentError) {
+      if (claimError) {
         result.groupsFailed += 1;
         continue;
       }
 
-      result.groupsSent += 1;
-    } catch {
-      await admin
-        .from("contract_alert_batch_dispatch_claims")
-        .update({
-          state: "FAILED",
-          failure_reason: "Falha antes da conclusão do envio do lote.",
-          updated_at: new Date().toISOString(),
-        })
-        .eq("claim_group_id", claimGroupId)
-        .eq("state", "CLAIMED");
+      if (!claimGroupId) {
+        result.groupsSkipped += 1;
+        result.eventsSkippedAsConcurrentClaim += groupEventIds.length;
+        continue;
+      }
 
-      result.groupsFailed += 1;
+      try {
+        const sent = await createAndSendContractAlertBatch({
+          projectId: first.project_id,
+          recipientUserId: first.responsible_user_id,
+          deliveryEmail: configByProjectId.get(first.project_id)?.pilot_delivery_override_email ?? undefined,
+          items: chunk,
+          part: chunks.length > 1 ? { index: partIndex + 1, count: chunks.length } : undefined,
+        });
+
+        const { error: claimSentError } = await admin
+          .from("contract_alert_batch_dispatch_claims")
+          .update({
+            state: "SENT",
+            batch_id: sent.batchId,
+            failure_reason: null,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("claim_group_id", claimGroupId)
+          .eq("state", "CLAIMED");
+
+        if (claimSentError) {
+          result.groupsFailed += 1;
+          continue;
+        }
+
+        result.groupsSent += 1;
+      } catch {
+        await admin
+          .from("contract_alert_batch_dispatch_claims")
+          .update({
+            state: "FAILED",
+            failure_reason: "Falha antes da conclusão do envio do lote.",
+            updated_at: new Date().toISOString(),
+          })
+          .eq("claim_group_id", claimGroupId)
+          .eq("state", "CLAIMED");
+
+        result.groupsFailed += 1;
+      }
     }
   }
 

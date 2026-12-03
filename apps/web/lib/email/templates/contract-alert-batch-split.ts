@@ -35,7 +35,7 @@ function render(input: ContractAlertBatchEmailInput, items: ContractAlertBatchEm
   return buildContractAlertBatchEmail({ ...input, items });
 }
 
-function labelPart(email: ContractAlertBatchEmail, i: number, n: number): ContractAlertBatchEmail {
+export function labelBatchPart(email: ContractAlertBatchEmail, i: number, n: number): ContractAlertBatchEmail {
   if (n <= 1) return email;
   const tag = `PARTE ${i} DE ${n}`;
   const banner = `<p style="margin:0 0 12px;padding:8px 12px;background:#fff3cd;color:#664d03;font:bold 13px Arial,sans-serif">${tag} — os alertas desta mensagem são independentes; todos os botões estão disponíveis em cada parte.</p>`;
@@ -68,7 +68,27 @@ export function splitContractAlertBatchEmail(
 
   const n = groups.length;
   return groups.map((g, i) => {
-    const email = labelPart(render(input, g.items), i + 1, n);
+    const email = labelBatchPart(render(input, g.items), i + 1, n);
     return { partIndex: i + 1, partCount: n, items: g.items, summarizedEventIds: g.summarized, email, htmlBytes: bytes(email.html) };
   });
+}
+
+/**
+ * Planejamento de partes ANTES de criar os lotes (o produtor reivindica os eventos e cria um lote por parte). Mede o HTML renderizado com URLs de
+ * mesmo comprimento que as reais (marcadores), então o tamanho planejado ≈ tamanho enviado. Devolve as listas de itens por parte, críticos primeiro;
+ * itens isolados acima do limite vêm resumidos. Nenhum item é perdido.
+ */
+export function planBatchChunks<T extends Omit<ContractAlertBatchEmailItem, "respondItemUrl">>(
+  items: readonly T[],
+  context: { projectName: string; recipientName: string | null; baseUrlLength?: number },
+  limits: { maxItems?: number; maxHtmlBytes?: number } = {}
+): T[][] {
+  const pad = "x".repeat(Math.max(0, context.baseUrlLength ?? 40));
+  const withUrls = items.map((it) => ({ ...it, respondItemUrl: `https://${pad}/lote/00000000-0000-0000-0000-000000000000#evento-${it.eventId}`, quickActionUrl: it.quickActionUrl ?? `https://${pad}/alertas/lote/00000000-0000-0000-0000-000000000000/00000000-0000-0000-0000-000000000000?evento=${it.eventId}` }));
+  const parts = splitContractAlertBatchEmail({ recipientName: context.recipientName, projectName: context.projectName, batchUrl: `https://${pad}/lote/00000000-0000-0000-0000-000000000000`, items: withUrls, hasInlineLogo: true, hasInlineInvertedLogo: true }, limits);
+  const byId = new Map(items.map((it) => [it.eventId, it]));
+  return parts.map((p) => p.items.map((it) => {
+    const original = byId.get(it.eventId)!;
+    return p.summarizedEventIds.includes(it.eventId) ? ({ ...original, riskDescription: it.riskDescription, clauseText: null, evidence: [] } as T) : original;
+  }));
 }

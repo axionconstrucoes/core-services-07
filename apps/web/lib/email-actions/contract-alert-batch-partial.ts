@@ -109,3 +109,24 @@ export function buildConsolidatedConfirmation(decision: PartialBatchDecision, ti
   const head = decision.fullSuccess ? "Todas as ações foram processadas." : "PROCESSAMENTO PARCIAL — há casos rejeitados ou sem resposta. Os casos válidos foram processados individualmente.";
   return { subject: decision.fullSuccess ? "Confirmação das ações no ACC" : "Confirmação PARCIAL das ações no ACC", text: [head, "", ...lines].join("\n").trim() };
 }
+
+export interface PartialRpcResult { results?: Array<{ eventId: string; result: CaseOutcome["result"]; action?: string; reason?: string; committedDueAt?: string | null }>; batchClosed?: boolean; pending?: number; fullSuccess?: boolean }
+
+export function mapPartialRpcResult(rpc: PartialRpcResult): { decision: PartialBatchDecision; batchClosed: boolean; pending: number } {
+  const outcomes: CaseOutcome[] = (rpc.results ?? []).map((o): CaseOutcome => {
+    switch (o.result) {
+      case "PROCESSED": return { eventId: o.eventId, result: "PROCESSED", action: (o.action ?? "RESOLVIDO") as never, newStatus: o.action === "RESOLVIDO" ? "COMPLETED" : o.action === "EM_ANDAMENTO" ? "IN_PROGRESS" : "TRANSFERRED", committedDueAt: o.committedDueAt ?? undefined, detail: o.reason ?? "Processado." };
+      case "CONSULTED": return { eventId: o.eventId, result: "CONSULTED", detail: o.reason ?? "Consulta registrada." };
+      case "DUPLICATE_IGNORED": return { eventId: o.eventId, result: "DUPLICATE_IGNORED", detail: o.reason ?? "Resposta repetida ignorada." };
+      default: return { eventId: o.eventId, result: "REJECTED", reason: o.reason ?? "Rejeitado." };
+    }
+  });
+  const counts = { PROCESSED: 0, CONSULTED: 0, REJECTED: 0, ALREADY_RESOLVED: 0, DUPLICATE_IGNORED: 0, NO_RESPONSE: 0 } as PartialBatchDecision["counts"];
+  for (const o of outcomes) counts[o.result] += 1;
+  const pending = rpc.pending ?? 0;
+  counts.NO_RESPONSE = pending;
+  // Sucesso integral SÓ quando não houve rejeição e não restou caso pendente (nunca confia em um "ok" genérico).
+  const fullSuccess = counts.REJECTED === 0 && pending === 0 && outcomes.length > 0;
+  return { decision: { outcomes, counts, fullSuccess }, batchClosed: Boolean(rpc.batchClosed), pending };
+}
+
