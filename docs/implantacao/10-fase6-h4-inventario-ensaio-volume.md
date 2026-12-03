@@ -1,8 +1,8 @@
-# 10 - Fase 6/H4 (atualizado na H5): inventário das 75 pendentes, ensaio com perfil de volume e caminho para cópia fiel (PLANO; nada foi aplicado)
+# 10 - Fase 6/H4 (atualizado na H5): inventário das 76 pendentes, ensaio com perfil de volume e caminho para cópia fiel (PLANO; nada foi aplicado)
 
 Data da leitura: 21/11/2026. Base: `9858f7c` (integration/acc-noturna). Supabase operacional (`plbcvwostmdmdmrziwmd`): somente SELECT de contagens, tamanhos e metadados (`pg_class`, `pg_stat_user_tables`, `pg_constraint`, `cron.job`); nenhum conteúdo de linha e nenhum dado pessoal foi lido. Nada foi aplicado, registrado ou alterado; o hotfix P0 não foi reaplicado.
 
-## 1. Contagem confirmada (**75** pendentes; 65 na H4 + 4 da onda L + 1 da onda M/H6e + 1 da onda N/watchdog + 1 da onda O/coleta por caixa + 1 da onda P/watchdog de 15 min do system-health + 1 da onda P/credencial exclusiva do watchdog + 1 da onda Q/prazo comprometido)
+## 1. Contagem confirmada (**76** pendentes; 65 na H4 + 4 da onda L + 1 da onda M/H6e + 1 da onda N/watchdog + 1 da onda O/coleta por caixa + 1 da onda P/watchdog de 15 min do system-health + 1 da onda P/credencial exclusiva do watchdog + 2 da onda Q/prazo comprometido e jobs de respostas)
 
 | Item | Valor |
 |---|---|

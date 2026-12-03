@@ -34,7 +34,7 @@ export function createHeartbeatFetch(options = {}) {
   });
 }
 
-const JOBS = new Set(["weekly-all", "mpp-worker", "document-worker", "gmail-sync", "ssma-drive", "construmanager", "diario"]);
+const JOBS = new Set(["weekly-all", "replies", "mpp-worker", "document-worker", "gmail-sync", "ssma-drive", "construmanager", "diario"]);
 const CONCLUSIONS = new Set(["success", "failure", "cancelled"]);
 
 export function buildHeartbeatPayload(job, event, conclusion, env = {}) {

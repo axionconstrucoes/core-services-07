@@ -63,7 +63,7 @@ jobs:
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
-        run: node scripts/scheduler-heartbeat.mjs weekly-all started
+        run: node scripts/scheduler-heartbeat.mjs ${{ github.event.inputs.phase == 'replies' && 'replies' || 'weekly-all' }} started
 
       - name: Setup Node
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
@@ -135,7 +135,7 @@ jobs:
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
-        run: node scripts/scheduler-heartbeat.mjs weekly-all finished ${{ job.status }}
+        run: node scripts/scheduler-heartbeat.mjs ${{ github.event.inputs.phase == 'replies' && 'replies' || 'weekly-all' }} finished ${{ job.status }}
 
   risk-alerts:
     # Só agendado ou manual com fase "all" — nunca em execuções manuais de

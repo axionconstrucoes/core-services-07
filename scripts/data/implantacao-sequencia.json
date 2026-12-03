@@ -175,9 +175,10 @@
     },
     {
       "id": "Q",
-      "nome": "Prazo comprometido (REV.07.4): colunas committed_due_at/committed_original_due_at/commitment_extensions em sla_actions, historico append-only sla_action_commitments e RPCs register_committed_deadline/extend_committed_deadline. PENDENTE: NAO aplicada em producao; so apos a ratificacao do proprietario (a regra muda o escalonamento de acoes assumidas). Ja aplicada e testada apenas no acc-homolog. Rollback transacional com guarda ROLLBACK_BLOCKED em supabase/rollbacks.",
+      "nome": "Prazo comprometido (REV.07.4) + jobs de respostas acc-replies/acc-ssma-replies DESLIGADOS (REV.07.5, migration 20261218100000): colunas committed_due_at/committed_original_due_at/commitment_extensions em sla_actions, historico append-only sla_action_commitments e RPCs register_committed_deadline/extend_committed_deadline. PENDENTE: NAO aplicada em producao; so apos a ratificacao do proprietario (a regra muda o escalonamento de acoes assumidas). Ja aplicada e testada apenas no acc-homolog. Rollback transacional com guarda ROLLBACK_BLOCKED em supabase/rollbacks.",
       "migrations": [
-        "20261217100000_sla_committed_deadline"
+        "20261217100000_sla_committed_deadline",
+        "20261218100000_replies_jobs"
       ]
     }
   ],

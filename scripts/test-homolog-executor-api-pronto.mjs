@@ -60,16 +60,16 @@ check("o executor recusa, sem rede: segredo ausente (homolog) e producao sem a b
   assert(b.status === 2 && /PRODUCAO_SEM_FLAG/.test(b.stdout + b.stderr), `status ${b.status}: ${(b.stdout + b.stderr).slice(0, 200)}`);
 });
 
-check("o executor --dry-run --todas lista 74 itens e 17 ondas, incluindo as ondas N (watchdog) e O (coleta Gmail por caixa), sem rede", () => {
+check("o executor --dry-run --todas lista 75 itens e 17 ondas, incluindo as ondas N (watchdog) e O (coleta Gmail por caixa), sem rede", () => {
   const r = spawnSync(process.execPath, ["--no-warnings", "scripts/implantacao/executor-ondas.mjs", "--dry-run", "--todas"], { cwd: root, encoding: "utf8", env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot } });
   assert(r.status === 0, `status ${r.status}`);
   const out = r.stdout;
-  assert(/Itens: 74\b/.test(out), "esperado 74 itens");
+  assert(/Itens: 75\b/.test(out), "esperado 75 itens");
   assert((out.match(/^== onda /gm) ?? []).length === 17, "esperado 17 ondas");
   assert(/^== onda N \(1\)/m.test(out) && out.includes("20261212100000_watchdog_project_resolution"));
   assert(/^== onda O \(1\)/m.test(out) && out.includes("20261214100000_gmail_per_mailbox_collection"));
   assert(/^== onda P \(2\)/m.test(out) && out.includes("20261215100000_system_health_pg_cron") && out.includes("20261216100000_system_health_watchdog_secret"));
-  assert(/^== onda Q \(1\)/m.test(out) && out.includes("20261217100000_sla_committed_deadline"));
+  assert(/^== onda Q \(2\)/m.test(out) && out.includes("20261217100000_sla_committed_deadline") && out.includes("20261218100000_replies_jobs"));
   assert(!out.includes("20261121177000") && !out.includes("20261123302000"), "as adiadas nao entram no plano --todas");
 });
 

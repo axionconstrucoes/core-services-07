@@ -1,5 +1,5 @@
 -- VERIFICACAO DE ONDA Q (SOMENTE LEITURA) - GERADO por scripts/gen-verificacao-onda.mjs; nao edite a mao.
--- Prazo comprometido (REV.07.4): colunas committed_due_at/committed_original_due_at/commitment_extensions em sla_actions, historico append-only sla_action_commitments e RPCs register_committed_deadline/extend_committed_deadline. PENDENTE: NAO aplicada em producao; so apos a ratificacao do proprietario (a regra muda o escalonamento de acoes assumidas). Ja aplicada e testada apenas no acc-homolog. Rollback transacional com guarda ROLLBACK_BLOCKED em supabase/rollbacks.
+-- Prazo comprometido (REV.07.4) + jobs de respostas acc-replies/acc-ssma-replies DESLIGADOS (REV.07.5, migration 20261218100000): colunas committed_due_at/committed_original_due_at/commitment_extensions em sla_actions, historico append-only sla_action_commitments e RPCs register_committed_deadline/extend_committed_deadline. PENDENTE: NAO aplicada em producao; so apos a ratificacao do proprietario (a regra muda o escalonamento de acoes assumidas). Ja aplicada e testada apenas no acc-homolog. Rollback transacional com guarda ROLLBACK_BLOCKED em supabase/rollbacks.
 -- Uso: psql "$CONN" -v fase=antes  -f scripts/sql/verificacao-onda-q.sql   (esperado: falhas = 0 e todos os objetos novos AUSENTES)
 --      psql "$CONN" -v fase=depois -f scripts/sql/verificacao-onda-q.sql   (esperado: falhas = 0 e todos presentes)
 -- Sempre rode TAMBEM scripts/sql/p0-verificar-record-risk-alert-action.sql (esperado ok = true).
@@ -18,7 +18,8 @@ with o(migration, tipo, objeto, existe) as (values
     ('20261217100000_sla_committed_deadline', 'funcao', 'sla_action_commitments_append_only', exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = 'sla_action_commitments_append_only')),
     ('20261217100000_sla_committed_deadline', 'funcao', 'sla_commitment_validate_due', exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = 'sla_commitment_validate_due')),
     ('20261217100000_sla_committed_deadline', 'funcao', 'register_committed_deadline', exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = 'register_committed_deadline')),
-    ('20261217100000_sla_committed_deadline', 'funcao', 'extend_committed_deadline', exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = 'extend_committed_deadline'))
+    ('20261217100000_sla_committed_deadline', 'funcao', 'extend_committed_deadline', exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = 'extend_committed_deadline')),
+    ('20261218100000_replies_jobs', 'sem-objeto-novo', '(redefine funcoes/politicas/dados: conferir P0 e docs/implantacao/03)', null::boolean)
 )
 select migration, tipo, objeto, existe,
        case when existe is null or tipo = 'funcao' then null else existe = (:'fase' = 'depois') end as ok
@@ -32,7 +33,8 @@ with o(migration, tipo, objeto, existe) as (values
     ('20261217100000_sla_committed_deadline', 'funcao', 'sla_action_commitments_append_only', exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = 'sla_action_commitments_append_only')),
     ('20261217100000_sla_committed_deadline', 'funcao', 'sla_commitment_validate_due', exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = 'sla_commitment_validate_due')),
     ('20261217100000_sla_committed_deadline', 'funcao', 'register_committed_deadline', exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = 'register_committed_deadline')),
-    ('20261217100000_sla_committed_deadline', 'funcao', 'extend_committed_deadline', exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = 'extend_committed_deadline'))
+    ('20261217100000_sla_committed_deadline', 'funcao', 'extend_committed_deadline', exists (select 1 from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = 'extend_committed_deadline')),
+    ('20261218100000_replies_jobs', 'sem-objeto-novo', '(redefine funcoes/politicas/dados: conferir P0 e docs/implantacao/03)', null::boolean)
 )
 select :'fase' as fase,
        count(*) filter (where tipo <> 'funcao' and existe is not null) as objetos_verificados,

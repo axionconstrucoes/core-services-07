@@ -244,11 +244,11 @@ check("analisarMigration: bloco DO usa as tabelas existentes citadas como limite
 // ---------- sequencia de implantacao (fatos verificados contra o catalogo real em 22/11) ----------
 const seq = JSON.parse(read("scripts/data/implantacao-sequencia.json"));
 const local = new Set(readdirSync(path.join(root, "supabase", "migrations")).filter((f) => f.endsWith(".sql")).map((f) => f.replace(/\.sql$/, "")));
-check("sequencia: 17 ondas, 73 migrations executaveis + hotfix so-registro = 74 itens; 2 adiadas; todas existem em supabase/migrations", () => {
+check("sequencia: 17 ondas, 74 migrations executaveis + hotfix so-registro = 75 itens; 2 adiadas; todas existem em supabase/migrations", () => {
   eq(seq.ondas.map((o) => o.id), ["A", "B", "C", "D", "F", "G", "H1", "I", "P0", "J", "K", "L", "M", "N", "O", "P", "Q"]);
   const n = seq.ondas.reduce((a, o) => a + o.migrations.length, 0);
-  eq(n, 73);
-  eq(n + seq.jaEfetivaNaoReaplicar.length, 74);
+  eq(n, 74);
+  eq(n + seq.jaEfetivaNaoReaplicar.length, 75);
   eq(seq.adiadas.map((a) => a.onda), ["E", "H2"]);
   for (const m of [...seq.ondas.flatMap((o) => o.migrations), ...seq.adiadas.map((a) => a.migration), ...seq.jaEfetivaNaoReaplicar]) assert(local.has(m), `${m} nao existe`);
 });
@@ -256,7 +256,7 @@ check("sequencia: 17 ondas, 73 migrations executaveis + hotfix so-registro = 74 
 check("sequencia: o prazo comprometido (onda Q, 20261217100000) e o ultimo item executavel, apos o watchdog (onda P), e nao ha item irreversivel nas ondas executaveis", () => {
   const ult = seq.ondas.at(-1);
   eq(ult.id, "Q");
-  eq(ult.migrations, ["20261217100000_sla_committed_deadline"]);
+  eq(ult.migrations, ["20261217100000_sla_committed_deadline", "20261218100000_replies_jobs"]);
   eq(seq.ondas.at(-2).migrations, ["20261215100000_system_health_pg_cron", "20261216100000_system_health_watchdog_secret"]);
   const exec = seq.ondas.flatMap((o) => o.migrations);
   for (const m of exec) {
