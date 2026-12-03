@@ -348,7 +348,10 @@ export function planRiskAlerts(input: PlanRiskAlertsInput): RiskAlertPlan {
         });
       }
       if (result.shouldEscalate && result.reason) {
-        const destination = resolveEscalationDestination(result.recommendedLevel, responsiblesLike(policy));
+        const destination = resolveEscalationDestination(result.recommendedLevel, responsiblesLike(policy), {
+          actionResponsibleUserId: linked.responsibleUserId,
+          currentLevel: linked.currentEscalationLevel,
+        });
         plan.escalations.push({
           slaActionId: linked.id,
           caseKey,
@@ -362,7 +365,7 @@ export function planRiskAlerts(input: PlanRiskAlertsInput): RiskAlertPlan {
           action: "RISK_ALERT_DEADLINE_EXPIRED",
           entityType: "SLA_ACTION",
           entityId: linked.id,
-          detail: `${result.reasons.join(" ")} Nível ${slaEscalationLevelLabels[linked.currentEscalationLevel]} → ${slaEscalationLevelLabels[destination.level]}.`,
+          detail: `${result.reasons.join(" ")} Nível ${slaEscalationLevelLabels[linked.currentEscalationLevel]} → ${slaEscalationLevelLabels[destination.level]}.${destination.limitReached ? " LIMITE HIERÁRQUICO ATINGIDO: sem nível superior válido — caso segue pendente, sem novo destinatário." : ""}`,
         });
         if (destination.userId) {
           const recipient = policy.notifyByEmail

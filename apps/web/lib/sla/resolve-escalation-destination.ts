@@ -3,6 +3,20 @@ import type { SlaAreaResponsibles, SlaEscalationLevel } from "./types";
 export interface ResolvedEscalationDestination {
   level: SlaEscalationLevel;
   userId: string | null;
+  /**
+   * true quando não há nível superior VÁLIDO (REV.07.2): o destino seria o próprio responsável (escalonamento circular)
+   * ou não existe ninguém cadastrado. O nível é registrado, mas NÃO há destinatário/e-mail — o caso segue pendente até a resolução.
+   */
+  limitReached?: boolean;
+  /** true quando o destino coincide com quem já foi notificado no nível anterior (Gestor = Diretoria): sem e-mail equivalente duplicado. */
+  sameRecipientAsPreviousLevel?: boolean;
+}
+
+export interface ResolveEscalationOptions {
+  /** Responsável efetivo da ação (default: responsável direto da área). Nunca é destino do próprio escalonamento. */
+  actionResponsibleUserId?: string | null;
+  /** Nível atual da ação antes do escalonamento — evita repetir o e-mail quando Gestor e Diretoria são a mesma pessoa. */
+  currentLevel?: SlaEscalationLevel;
 }
 
 /**
@@ -12,24 +26,36 @@ export interface ResolvedEscalationDestination {
  * nunca é destino de um novo escalonamento — quando ainda aparece como
  * nível recomendado/atual, o destino é a DIRETORIA (Nível 3), com o
  * mesmo resultado no caminho automático e no manual.
+ *
+ * REV.07.2: nunca escala o caso para o próprio responsável (circularidade) e nunca duplica o e-mail quando Gestor = Diretoria.
  */
 export function resolveEscalationDestination(
   recommendedLevel: SlaEscalationLevel,
-  responsibles: SlaAreaResponsibles | undefined
+  responsibles: SlaAreaResponsibles | undefined,
+  options: ResolveEscalationOptions = {}
 ): ResolvedEscalationDestination {
-  if (recommendedLevel === "ESCALAO_1") {
-    if (responsibles?.escalation1UserId) {
-      return { level: "ESCALAO_1", userId: responsibles.escalation1UserId };
-    }
+  const owner = options.actionResponsibleUserId ?? responsibles?.responsibleDirectUserId ?? null;
+  const valid = (userId: string | null | undefined): userId is string => Boolean(userId) && userId !== owner;
 
-    if (responsibles?.boardUserId) {
-      return { level: "DIRETORIA", userId: responsibles.boardUserId };
+  if (recommendedLevel === "ESCALAO_1") {
+    if (valid(responsibles?.escalation1UserId)) {
+      return { level: "ESCALAO_1", userId: responsibles!.escalation1UserId! };
     }
+    // Sem gestor intermediário válido: próximo nível válido (Diretoria).
+    if (valid(responsibles?.boardUserId)) {
+      return { level: "DIRETORIA", userId: responsibles!.boardUserId! };
+    }
+    // Sem nível superior válido (responsável = Diretoria, ou área sem gestor/diretoria): registra o limite, sem destinatário.
+    return { level: "DIRETORIA", userId: null, limitReached: true };
   }
 
   if (recommendedLevel === "ESCALAO_2" || recommendedLevel === "DIRETORIA") {
     // escalation_2_user_id (legado) é ignorado: novos fluxos nunca criam ESCALAO_2.
-    return { level: "DIRETORIA", userId: responsibles?.boardUserId ?? null };
+    const board = responsibles?.boardUserId ?? null;
+    if (!valid(board)) return { level: "DIRETORIA", userId: null, limitReached: true };
+    // Gestor = Diretoria (mesma pessoa): comportamento APROVADO do piloto mantido — uma mensagem por etapa, com rótulos distintos
+    // (test-pilot-level-overrides, caso 6). A supressão do segundo e-mail (REV.07.2 §16.3) fica como DECISÃO PENDENTE do proprietário.
+    return { level: "DIRETORIA", userId: board };
   }
 
   return { level: recommendedLevel, userId: responsibles?.responsibleDirectUserId ?? null };

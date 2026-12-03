@@ -143,9 +143,9 @@ await check("5. Novos fluxos nunca produzem ESCALAO_2 (imediato, por prazo, dest
 });
 await check("6. Automático e manual usam a mesma cadeia (mesmo motor + mesmo resolvedor; manual ignora escalation_2_user_id)", () => {
   const manual = readSource("apps/web/app/[projectId]/acoes/actions.ts");
-  assert(manual.includes("resolveEscalationDestination(result.recommendedLevel, responsibles)") && manual.includes("computeEscalation({"));
+  assert(manual.includes("resolveEscalationDestination(result.recommendedLevel, responsibles") && manual.includes("computeEscalation({"));
   const planner = readSource("apps/web/lib/risk-alerts/plan-risk-alerts.ts");
-  assert(planner.includes("resolveEscalationDestination(result.recommendedLevel, responsiblesLike(policy))") && planner.includes("computeEscalation({"));
+  assert(planner.includes("resolveEscalationDestination(result.recommendedLevel, responsiblesLike(policy)") && planner.includes("computeEscalation({"));
   // Mesmos responsáveis reais (com legado preenchido) => mesmo destino que o planejador.
   const withLegacy = resolveEscalationDestination(computeEscalation(engineInput({ currentEscalationLevel: "ESCALAO_1", now: "2026-09-21T14:30:00.000Z" })).recommendedLevel, responsibles()[0]);
   const planned = plan({ now: "2026-09-21T14:30:00.000Z", linkedActions: new Map([["act-1", linkedAction({ currentEscalationLevel: "ESCALAO_1", status: "ESCALATED" })]]) }).escalations[0];
