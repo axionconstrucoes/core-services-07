@@ -203,6 +203,53 @@ async function findExistingAttachmentBySignature(
   return mapRow(rows[0]);
 }
 
+/**
+ * Quarta barreira, ANTES do download: identidade ESTÁVEL por parte (partId do Gmail), gravada em
+ * email_attachments.gmail_part_ids. Resolve o caso que a assinatura não resolve: partes REPETIDAS na mesma mensagem
+ * (ex.: logotipo de assinatura inline duas vezes) tinham assinatura não única e baixavam de novo a cada ciclo só para
+ * serem descartadas no SHA-256. O partId é imutável na mensagem, então vale mesmo com metadados idênticos.
+ *
+ * Compatível com banco ainda sem a coluna (migration não aplicada): erro 42703 vira "sem atalho".
+ */
+async function findExistingAttachmentByPartId(
+  supabase: SupabaseClient,
+  projectId: string,
+  emailId: string,
+  gmailMessageId: string,
+  gmailPartId: string
+): Promise<EmailAttachment | null> {
+  const { data, error } = await supabase
+    .from("email_attachments")
+    .select("*")
+    .eq("project_id", projectId)
+    .eq("email_id", emailId)
+    .eq("gmail_message_id", gmailMessageId)
+    .contains("gmail_part_ids", [gmailPartId])
+    .order("created_at", { ascending: true })
+    .limit(1);
+
+  if (error) {
+    if (error.code === "42703" || /gmail_part_ids/i.test(error.message)) return null;
+    throw new Error(`Falha ao verificar anexo existente por partId: ${error.message}`);
+  }
+  const rows = (data ?? []) as EmailAttachmentRow[];
+  return rows.length > 0 ? mapRow(rows[0]) : null;
+}
+
+/** Best-effort e idempotente: acrescenta o partId à linha canônica. Nunca falha a ingestão. */
+async function recordPartId(supabase: SupabaseClient, attachmentId: string, gmailPartId: string | undefined): Promise<void> {
+  if (!gmailPartId) return;
+  try {
+    const { data, error } = await supabase.from("email_attachments").select("gmail_part_ids").eq("id", attachmentId).maybeSingle();
+    if (error) return;
+    const current = ((data as { gmail_part_ids?: string[] | null } | null)?.gmail_part_ids ?? []) as string[];
+    if (current.includes(gmailPartId)) return;
+    await supabase.from("email_attachments").update({ gmail_part_ids: [...current, gmailPartId] }).eq("id", attachmentId);
+  } catch {
+    // sem a coluna ou sem rede: o próximo ciclo tenta de novo
+  }
+}
+
 export function partSignature(part: GmailAttachmentPart): string {
   return [part.originalFileName, part.mimeType, Number(part.declaredSizeBytes) || 0].join("|");
 }
@@ -220,12 +267,21 @@ async function ingestSinglePart(
     // existe, devolve a linha existente sem baixar de novo.
     const existing = await findExistingAttachment(supabase, projectId, emailId, part.gmailAttachmentId);
     if (existing) {
+      await recordPartId(supabase, existing.id, part.gmailPartId);
       return { status: "ALREADY_INGESTED", attachment: existing };
+    }
+
+    if (part.gmailPartId && gmailMessageId) {
+      const existingByPartId = await findExistingAttachmentByPartId(supabase, projectId, emailId, gmailMessageId, part.gmailPartId);
+      if (existingByPartId) {
+        return { status: "ALREADY_INGESTED", attachment: existingByPartId };
+      }
     }
 
     if (signatureIsUnique && Number(part.declaredSizeBytes) > 0 && gmailMessageId) {
       const existingBySignature = await findExistingAttachmentBySignature(supabase, projectId, emailId, gmailMessageId, part);
       if (existingBySignature) {
+        await recordPartId(supabase, existingBySignature.id, part.gmailPartId);
         return { status: "ALREADY_INGESTED", attachment: existingBySignature };
       }
     }
@@ -238,6 +294,7 @@ async function ingestSinglePart(
     // mesmo e-mail, reutiliza a linha canônica e não cria novo objeto/registro.
     const existingByHash = await findExistingAttachmentByHash(supabase, projectId, emailId, sha256Hash);
     if (existingByHash) {
+      await recordPartId(supabase, existingByHash.id, part.gmailPartId);
       return { status: "ALREADY_INGESTED", attachment: existingByHash };
     }
 
@@ -290,6 +347,7 @@ async function ingestSinglePart(
     }
 
     const attachment = mapRow(insertedData as EmailAttachmentRow);
+    await recordPartId(supabase, attachment.id, part.gmailPartId);
 
     await writeAttachmentAudit(
       supabase,

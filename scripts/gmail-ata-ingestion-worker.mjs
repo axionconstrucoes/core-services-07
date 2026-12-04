@@ -62,6 +62,8 @@ function collectParts(part, out = []) {
       originalFileName: fileName,
       mimeType: part.mimeType || "application/octet-stream",
       declaredSizeBytes: Number(part.body?.size ?? 0),
+      // Identidade estável da parte na mensagem (o attachmentId muda a cada leitura).
+      gmailPartId: part.partId ? String(part.partId) : undefined,
     });
   }
   for (const child of part.parts ?? []) collectParts(child, out);

@@ -39,6 +39,12 @@ export interface GmailAttachmentPart {
   mimeType: string;
   /** Tamanho declarado pelo Gmail — o tamanho real após download é sempre reconferido. */
   declaredSizeBytes: number;
+  /**
+   * Identidade ESTÁVEL da parte dentro da mensagem do Gmail (payload.parts[].partId, ex.: "0.1"). Diferente do
+   * attachmentId, que muda a cada leitura, o partId é imutável numa mensagem. Opcional: partes sem partId seguem o
+   * caminho anterior (assinatura/SHA-256).
+   */
+  gmailPartId?: string;
 }
 
 /** Função de download injetada — busca os bytes de um anexo específico via Gmail API. */
