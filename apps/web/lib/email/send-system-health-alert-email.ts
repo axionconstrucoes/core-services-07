@@ -15,6 +15,7 @@ export async function sendSystemHealthAlertEmail(input: {
   auditUrl: string;
   // Projeto da falha: permite ao transporte do piloto por projeto (project-pilot-profile.ts) restringir o destino.
   projectId: string;
+  kind?: "FALHA" | "RECUPERACAO";
 }) {
   const { images, availability } = loadAccAlertLogos({ maroon: true, inverted: false });
   const built = buildSystemHealthAlertContent({
@@ -22,8 +23,12 @@ export async function sendSystemHealthAlertEmail(input: {
     sourceType: input.sourceType,
     summary: input.summary,
     auditUrl: input.auditUrl,
-    footer: "O ACC suprimiu repetições desta mesma falha para evitar excesso de e-mails.",
+    footer:
+      input.kind === "RECUPERACAO"
+        ? "Confirmação única de recuperação deste incidente. Nenhuma ação é necessária."
+        : "O ACC suprimiu repetições desta mesma falha para evitar excesso de e-mails.",
     logos: availability,
+    kind: input.kind ?? "FALHA",
   });
   const signed = appendAccEmailSignature({ text: built.text, html: built.html }, images.length > 0, false);
   return getEmailProvider().send({

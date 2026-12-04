@@ -119,7 +119,8 @@ check("11. risk-alerts com segredo dedicado ausente/vazio => 401 mesmo com heade
 });
 check("12. system-health: mesmos requisitos fail-closed (helper compartilhado; só GET; nada antes da autenticação)", () => {
   const src = readSource(ROUTES.health);
-  assert(src.includes("if (!isCronRequestAuthorized(request, process.env.CRON_SECRET)) {"));
+  assert(src.includes("!isCronRequestAuthorized(request, process.env.CRON_SECRET) &&"));
+  assert(src.includes("!isCronRequestAuthorized(request, process.env[SYSTEM_HEALTH_WATCHDOG_SECRET_ENV])"));
   assert(src.indexOf("isCronRequestAuthorized(") < src.indexOf("createSupabaseAdminClient()"), "autenticação antes de qualquer acesso");
   assert(!/export async function (POST|PUT|PATCH|DELETE)/.test(src), "só GET");
   assert(!/console\./.test(src), "não registra header/segredo");
@@ -220,7 +221,7 @@ check("19. Nenhuma gravação SYSTEM dos três fluxos cron (handlers + serviços
   assert(migration.includes("v_action.project_id, 'SYSTEM', null, null,"), "RPC de escalonamento: SYSTEM sem label");
   assert(migration.includes("case when v_actor is null then 'SYSTEM' else 'USER' end, v_actor, null,"), "RPC de ação: label sempre null");
   // Proxy e Bearer inalterados por esta correção.
-  assert(proxy.includes("isPublicCronRoute(request.nextUrl.pathname)") && readSource(ROUTES.health).includes("if (!isCronRequestAuthorized(request, process.env.CRON_SECRET)) {"));
+  assert(proxy.includes("isPublicCronRoute(request.nextUrl.pathname)") && readSource(ROUTES.health).includes("!isCronRequestAuthorized(request, process.env.CRON_SECRET) &&"));
 });
 
 // ------------------------------------------------------------------
@@ -262,7 +263,7 @@ check("24. Feature desligada + segredo dedicado correto => 204 antes do banco; d
   assert(readSource("apps/web/lib/risk-alerts/run-risk-alert-cycle.ts").includes("if (!featureEnabled) return result; // nenhuma consulta ao banco"));
   for (const file of [ROUTES.digest, ROUTES.health]) {
     const src = readSource(file);
-    assert(src.includes("if (!isCronRequestAuthorized(request, process.env.CRON_SECRET)) {") && !src.includes("ACC_RISK_ALERTS_CRON_SECRET"), `${file} mantém CRON_SECRET`);
+    assert((src.includes("if (!isCronRequestAuthorized(request, process.env.CRON_SECRET)) {") || src.includes("!isCronRequestAuthorized(request, process.env.CRON_SECRET) &&")) && !src.includes("ACC_RISK_ALERTS_CRON_SECRET"), `${file} mantém CRON_SECRET`);
   }
   assert(isCronRequestAuthorized(req({ authorization: `Bearer ${SHARED}` }), SHARED) === true && isCronRequestAuthorized(req({ authorization: `Bearer ${DEDICATED}` }), SHARED) === false);
   assert(!/process\.env\.\w*CRON_SECRET|ACC_RISK_ALERTS_CRON_SECRET/.test(proxy), "proxy inalterado (não lê segredo algum)");
@@ -286,6 +287,23 @@ check("25. credenciais do agendador são isoladas e só o ciclo regular de risco
   const ssmaRoute = readSource("apps/web/app/api/cron/ssma-notifications/route.ts");
   assert(ssmaRoute.includes("process.env[SCHEDULER_SSMA_CRON_SECRET_ENV]") && !ssmaRoute.includes("SCHEDULER_RISK_CRON_SECRET_ENV"));
   assert(ssmaRoute.includes("!legacyAuthorized && dryRun") && ssmaRoute.indexOf('if (!legacyAuthorized && dryRun && scope.mode !== "WEG_CORRECTIVE_ACTIONS")') < ssmaRoute.indexOf("const admin ="));
+});
+check("29. watchdog: segredo dedicado só na rota system-health; SSMA/riscos continuam 401 ali; fail-closed sem segredo", () => {
+  assert(cronAuth.includes('SYSTEM_HEALTH_WATCHDOG_SECRET_ENV = "ACC_SYSTEM_HEALTH_WATCHDOG_SECRET"'));
+  const health = readSource(ROUTES.health);
+  assert(!health.includes("SCHEDULER_SSMA_CRON_SECRET_ENV") && !health.includes("SCHEDULER_RISK_CRON_SECRET_ENV") && !health.includes("RISK_ALERTS_CRON_SECRET_ENV"));
+  for (const other of ["ssma-notifications", "risk-alerts", "weekly-alert-digest", "alert-reminders", "contract-alert-batches"]) {
+    assert(!readSource(`apps/web/app/api/cron/${other}/route.ts`).includes("SYSTEM_HEALTH_WATCHDOG_SECRET_ENV"), other);
+  }
+  const r = req({ authorization: "Bearer wd-segredo" });
+  assert(isCronRequestAuthorized(r, "wd-segredo") === true && isCronRequestAuthorized(r, "ssma-segredo") === false && isCronRequestAuthorized(r, undefined) === false);
+});
+check("30. system-health ?authCheck=1: responde 200 após autenticar e ANTES de banco/e-mail (sem efeito operacional)", () => {
+  const src = readSource(ROUTES.health);
+  const iAuth = src.indexOf("SYSTEM_HEALTH_WATCHDOG_SECRET_ENV])");
+  const iCheck = src.indexOf('searchParams.get("authCheck") === "1"');
+  assert(iAuth > 0 && iCheck > iAuth, "authCheck só depois da autenticação");
+  assert(iCheck < src.indexOf("createSupabaseAdminClient()") && iCheck < src.indexOf("deliverSystemHealthIncident("), "authCheck antes de banco e e-mail");
 });
 
 console.log("");

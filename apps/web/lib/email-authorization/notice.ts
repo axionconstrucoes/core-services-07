@@ -107,13 +107,15 @@ export function getNoticeSections(version: string): NoticeSection[] | null {
   ];
 }
 
-export type ConnectionStatus = "NOT_CONNECTED" | "CONNECTED" | "SYNCING" | "AUTH_EXPIRED" | "ERROR";
+export type ConnectionStatus = "NOT_CONNECTED" | "REGISTERED_UNVERIFIED" | "CONNECTED" | "SYNCING" | "AUTH_EXPIRED" | "ERROR";
 
 /** Rótulo da situação da conexão da conta (email_accounts.status) — separada do aceite. */
 export function connectionStatusLabel(status: string | null | undefined): string {
   switch (status) {
     case "CONNECTED":
       return "Conta conectada";
+    case "REGISTERED_UNVERIFIED":
+      return "Conta cadastrada (conexão não comprovada)";
     case "SYNCING":
       return "Sincronizando";
     case "AUTH_EXPIRED":

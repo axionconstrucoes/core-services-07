@@ -1,13 +1,17 @@
 import { createHash } from "node:crypto";
 import { createSupabaseAdminClient } from "@axion/db/admin";
-import { isCronRequestAuthorized } from "@/lib/cron/cron-request-auth";
+import { isCronRequestAuthorized, SYSTEM_HEALTH_WATCHDOG_SECRET_ENV } from "@/lib/cron/cron-request-auth";
 import { informativeDeliveryOk } from "@/lib/email/informative-delivery";
 import { deliverSystemHealthIncident, sweepSpecialRoutineRetries } from "@/lib/email/special-routine-deliveries";
+import { processIntegrationRecoveries } from "@/lib/system-health/recovery";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
-const ADMIN_RECIPIENTS = ["reynaldo@axion.com.br", "carla@axion.com.br"];
+// Cadastro oficial do piloto WEG (27/11/2026): alerta técnico vai à Diretoria (Reynaldo, administrador e supervisão de todos os
+// pilares). crm@axion.com.br recebe a cópia institucional obrigatória pelo perfil do projeto piloto — não é destinatário lógico.
+// Um e-mail por incidente (impressão digital estável), nunca um por tentativa. Carla (FINANCEIRO) não recebe falhas técnicas de integração.
+const ADMIN_RECIPIENTS = ["reynaldo@axion.com.br"];
 
 function sanitize(value: unknown): string {
   return String(value ?? "Falha de integração sem detalhe")
@@ -20,10 +24,16 @@ function sanitize(value: unknown): string {
 // retentada na execução seguinte (limite de tentativas), falha permanente/incerta fica registrada sem repetição.
 // Também retenta as entregas recentes de acidente SSMA e revisão de versão (rede de segurança da outbox).
 export async function GET(request: Request) {
-  // Bearer CRON_SECRET só no header (tempo constante; sem segredo => 401).
-  if (!isCronRequestAuthorized(request, process.env.CRON_SECRET)) {
+  // Bearer só no header (tempo constante; sem segredo => 401): CRON_SECRET (Vercel Cron) ou segredo dedicado do watchdog.
+  if (
+    !isCronRequestAuthorized(request, process.env.CRON_SECRET) &&
+    !isCronRequestAuthorized(request, process.env[SYSTEM_HEALTH_WATCHDOG_SECRET_ENV])
+  ) {
     return Response.json({ error: "Não autorizado." }, { status: 401 });
   }
+
+  // Validação de credencial SEM efeito operacional: responde logo após a autenticação (sem banco, e-mail ou outbox).
+  if (new URL(request.url).searchParams.get("authCheck") === "1") return Response.json({ authCheck: true }, { status: 200 });
 
   const admin = createSupabaseAdminClient();
   const nowIso = new Date().toISOString();
@@ -94,6 +104,22 @@ export async function GET(request: Request) {
     });
   }
 
+  // Recuperação: encerra incidentes de integrações que voltaram a operar e envia UMA confirmação (Diretoria + CRM).
+  let recoveries = { resolved: 0, confirmationsSent: 0, confirmationFailures: 0 };
+  try {
+    recoveries = await processIntegrationRecoveries(
+      admin,
+      async (incident, at) => {
+        const delivery = await deliverSystemHealthIncident(admin, incident, ADMIN_RECIPIENTS, at);
+        return { ok: informativeDeliveryOk(delivery) && delivery.claimedElsewhere === 0 };
+      },
+      nowIso
+    );
+  } catch {
+    failed += 1;
+  }
+  failed += recoveries.confirmationFailures;
+
   let retries = { accidents: 0, versionReviews: 0, accepted: 0, failures: 0 };
   try {
     retries = await sweepSpecialRoutineRetries(admin, nowIso);
@@ -101,5 +127,5 @@ export async function GET(request: Request) {
     failed += 1;
   }
   failed += retries.failures;
-  return Response.json({ checked: integrations?.length ?? 0, created, sent, failed, retries }, { status: failed > 0 ? 207 : 200 });
+  return Response.json({ checked: integrations?.length ?? 0, created, sent, failed, recoveries, retries }, { status: failed > 0 ? 207 : 200 });
 }

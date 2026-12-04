@@ -216,4 +216,54 @@ check("constante do coletor OAuth confere com o workflow e com a trava de identi
   ok(model.includes(`OAUTH_COLLECTOR_MAILBOX = "${COL}"`), "constante divergente");
 });
 
+// ---- Incidente Gmail 429 (01/12/2026): coletor OAuth com tabela de controles EXISTENTE e vazia (estado real de produção).
+{
+  const R = "reynaldo@axion.com.br";
+  const NOW2 = new Date("2026-12-01T15:00:00Z");
+  const oauthRun2 = (over = {}) => ({ enabled: true, windowMode: "FROM_PROJECT_START", customStartAt: null, customEndAt: null, monitoringStartedAt: null, lastSyncAt: "2026-12-01T04:32:21Z", integrationStatus: "CONECTADO", lastConnectionError: null, ...over });
+  const ev2 = (over = {}) => evidence({
+    authorizations: [
+      { user_id: "rey", account_email: R, status: "AUTORIZADO", requested_at: "2026-11-11T13:34:00Z" },
+      { user_id: "car", account_email: "carlos.evandro@axion.com.br", status: "PENDENTE", requested_at: "2026-11-27T17:13:00Z" },
+      { user_id: "jai", account_email: "jaime.ramos@axion.com.br", status: "PENDENTE", requested_at: "2026-11-27T17:13:00Z" },
+    ],
+    controls: [],
+    ingestion: { projectEnabled: true, mailboxes: [{ mailbox: R, enabled: true }] },
+    mailboxes: [{ ...mailbox(), mailbox: R, emails: 682, bodiesAvailable: 682 }],
+    oauth: oauthRun2(), ...over,
+  });
+  const rowsRaw = (over) => buildUserSourceRows([
+    member("rey", R), member("car", "carlos.evandro@axion.com.br"), member("jai", "jaime.ramos@axion.com.br"), member("crm", "crm@axion.com.br"),
+  ], ev2(over), NOW2);
+  const byEmail = (list) => ["reynaldo@axion.com.br", "carlos.evandro@axion.com.br", "jaime.ramos@axion.com.br", "crm@axion.com.br"].map((e) => list.find((r) => r.email === e));
+  const rows = (over) => byEmail(rowsRaw(over));
+  check("reynaldo@ sem controle individual (tabela vazia): coleta comprovada pela execução real do coletor OAuth", () => {
+    const [rey] = rows();
+    ok(rey.technical.ok && rey.collection.ok, [rey.technical, rey.collection].map(label).join(" | "));
+  });
+  check("Gmail limitado (ATENCAO + aviso vigente): COLETA interrompida, CONEXÃO preservada, nunca verde geral", () => {
+    const [rey] = rows({ oauth: oauthRun2({ integrationStatus: "ATENCAO", lastConnectionError: "GMAIL TEMPORARIAMENTE LIMITADO PELO GOOGLE — RETOMADA AUTOMÁTICA PROGRAMADA." }) });
+    ok(!rey.collection.ok && rey.collection.label === "Coleta interrompida", label(rey.collection));
+    ok(/LIMITADO PELO GOOGLE/.test(rey.collection.reason), rey.collection.reason);
+    ok(rey.technical.ok, label(rey.technical));
+    ok(!rey.overall.ok, "verde geral com coleta interrompida");
+  });
+  check("falha de autenticação (ERRO + aviso): COLETA e CONEXÃO vermelhas", () => {
+    const [rey] = rows({ oauth: oauthRun2({ integrationStatus: "ERRO", lastConnectionError: "GMAIL — FALHA DE AUTENTICAÇÃO." }) });
+    ok(!rey.collection.ok && !rey.technical.ok, [rey.technical, rey.collection].map(label).join(" | "));
+  });
+  check("Carlos e Jaime: ACEITE pendente, sem coleta; a execução do coletor de reynaldo@ não é herdada", () => {
+    const [, car, jai] = rows();
+    for (const r of [car, jai]) {
+      ok(!r.authorization.ok && r.authorization.label === "Aguardando aceite", label(r.authorization));
+      ok(!r.technical.ok && !r.collection.ok && !r.material.ok, [r.technical, r.collection, r.material].map(label).join(" | "));
+    }
+  });
+  check("usuário ATIVO no ACC sem caixa integrada (crm@): vínculo ativo, mas sem aceite/coleta/material", () => {
+    const crm = rows()[3];
+    ok(crm.membership === "ACTIVE", "vínculo deve continuar ativo");
+    ok(!crm.authorization.ok && !crm.collection.ok && !crm.material.ok, [crm.authorization, crm.collection, crm.material].map(label).join(" | "));
+  });
+}
+
 console.log(`\n${passed} OK, ${failed} falha(s)`); process.exit(failed ? 1 : 0);
