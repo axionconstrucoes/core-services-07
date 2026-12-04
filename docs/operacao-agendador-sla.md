@@ -1,4 +1,6 @@
 # Agendador do ACC e SLA — proposta para decisão (revisão de 18/11/2026)
+> **REV.07.2 (03/12/2026) — OBSOLETO:** as referências T+61 / T+121 (CRÍTICO de 1 h corrida, Gestor em T+61, Diretoria em T+121) pertencem à configuração de 18/11/2026, substituída em 25/11 e 27/11 pelos prazos aprovados 6 h úteis (CRÍTICO), 12 h úteis (ALTO), 2 d.u. (MÉDIO) e 5 d.u. (BAIXO). Mantidas abaixo apenas como histórico. Ver `docs/homologacao/REV07_2_AUTOMATIZADA/13_MATRIZ_SLA_APROVADA.md`.
+
 
 > **Status: CÓDIGO PREPARADO no PR draft #203. NADA INSTALADO.**
 >

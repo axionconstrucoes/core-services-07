@@ -3,6 +3,8 @@
 // Node standalone (mesmo padrão de apps/web/lib/ai/providers/fake-provider.ts).
 
 import { createHash } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { EmailSendError, type EmailProvider, type SendEmailInput, type SendEmailResult } from "./email-provider";
 import { applyVeraEmailHeader } from "./branding/vera-email-header";
 import { assertOnlyRecipient } from "./only-recipient-guard";
@@ -71,6 +73,13 @@ export class FakeEmailProvider implements EmailProvider {
     this.onGuardedInput?.(guardedInput);
 
     const digest = createHash("sha256").update(guardedInput.correlationId).digest("hex");
+    // Caixa de CAPTURA (homologação local): só quando ACC_EMAIL_CAPTURE_DIR está definida. Grava a mensagem JÁ guardada (o que sairia) em arquivo; nunca rede.
+    const captureDir = process.env.ACC_EMAIL_CAPTURE_DIR?.trim();
+    if (captureDir) {
+      mkdirSync(captureDir, { recursive: true });
+      const g = guardedInput as unknown as Record<string, unknown>;
+      writeFileSync(path.join(captureDir, `${Date.now()}-${digest.slice(0, 12)}.json`), JSON.stringify({ capturedAt: new Date().toISOString(), provider: "FAKE", routed: routing.routed, to: routing.routed ? routing.to : g.to, cc: routing.routed ? routing.cc : g.cc, subject: g.subject, text: g.text, html: g.html, correlationId: g.correlationId, replyTo: g.replyTo }, null, 2));
+    }
 
     return {
       provider: "FAKE",

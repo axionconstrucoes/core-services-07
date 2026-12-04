@@ -361,6 +361,28 @@ export async function sweepFieldNotifications(
   return result;
 }
 
+/**
+ * Modo SOMENTE RESPOSTAS (REV.07.5). As respostas SSMA são LIDAS e PERSISTIDAS pela fase `replies` (worker); aqui só se enviam as
+ * confirmações pendentes dessas respostas. NUNCA notifica registros críticos, NUNCA notifica ações em atraso e NUNCA faz follow-up/escalonamento:
+ * não gera alerta novo. Exige o escopo com resposta habilitada; sem ele, nada é enviado.
+ */
+export async function sweepSsmaRepliesOnly(
+  admin: Admin,
+  options: { deps?: NotifyDeps; scope?: SsmaNotificationScope } = {}
+): Promise<SweepResult> {
+  const scope = options.scope ?? resolveSsmaNotificationScope();
+  const deps = options.deps ?? createNotifyDeps(admin);
+  const result: SweepResult = {
+    scope: scope.mode,
+    criticalRecords: { checked: 0, sent: 0, failed: 0, noRecipient: 0 },
+    overdueActions: { checked: 0, sent: 0, failed: 0, noRecipient: 0 },
+    replyConfirmations: { pending: 0, sent: 0, failed: 0, uncertain: 0 },
+    followUp: null,
+  };
+  if (scope.replyEnabled) result.replyConfirmations = await sendPendingSsmaReplyConfirmations(admin, deps.mailer, scope);
+  return result;
+}
+
 interface PendingConfirmation {
   providerMessageId: string;
   actionId: string;

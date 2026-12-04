@@ -3,7 +3,7 @@ import { isCronRequestAuthorized, SCHEDULER_SSMA_CRON_SECRET_ENV } from "@/lib/c
 import { FakeEmailProvider } from "@/lib/email/fake-email-provider";
 import { resolveSsmaNotificationScope } from "@/lib/ssma/field-notifications/enabled";
 import { startRouteMetrics } from "@/lib/cron/route-metrics";
-import { createNotifyDeps, createProviderMailer, previewOverdueActionNotifications, sweepFieldNotifications } from "@/lib/ssma/field-notifications/server";
+import { createNotifyDeps, createProviderMailer, previewOverdueActionNotifications, sweepFieldNotifications, sweepSsmaRepliesOnly } from "@/lib/ssma/field-notifications/server";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -21,6 +21,8 @@ export async function GET(request: Request) {
   const scope = resolveSsmaNotificationScope();
   if (scope.mode === "DISABLED" || scope.mode === "INVALID_SCOPE") return new Response(null, { status: 204 });
   const dryRun = new URL(request.url).searchParams.get("dryRun") === "1";
+  const repliesOnly = new URL(request.url).searchParams.get("repliesOnly") === "1";
+  if (repliesOnly && dryRun) return Response.json({ error: "repliesOnly não combina com dryRun (a prévia usa outro caminho)." }, { status: 400 });
   if (!legacyAuthorized && dryRun && scope.mode !== "WEG_CORRECTIVE_ACTIONS") {
     return Response.json({ error: "Prévia do agendador disponível apenas no escopo WEG." }, { status: 400 });
   }
@@ -35,6 +37,12 @@ export async function GET(request: Request) {
       return Response.json({ dryRun: true, preview, metrics: stopMetrics() }, { status: 200 });
     }
     const mailer = dryRun ? createProviderMailer(admin, new FakeEmailProvider()) : createProviderMailer(admin);
+    // Modo SOMENTE RESPOSTAS: só confirmações das respostas já persistidas; nenhuma notificação nova, nenhum follow-up.
+    if (repliesOnly) {
+      const only = await sweepSsmaRepliesOnly(admin, { deps: createNotifyDeps(admin, mailer), scope });
+      const failedOnly = only.replyConfirmations.failed + only.replyConfirmations.uncertain;
+      return Response.json({ dryRun, repliesOnly: true, ...only, metrics: stopMetrics() }, { status: failedOnly > 0 ? 207 : 200 });
+    }
     const result = await sweepFieldNotifications(admin, { deps: createNotifyDeps(admin, mailer), scope });
     const failed = result.criticalRecords.failed + result.overdueActions.failed + result.replyConfirmations.failed + (result.followUp?.failed ?? 0) + (result.followUp?.uncertain ?? 0);
     return Response.json({ dryRun, ...result, metrics: stopMetrics() }, { status: failed > 0 ? 207 : 200 });

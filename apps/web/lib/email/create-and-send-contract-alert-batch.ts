@@ -18,6 +18,7 @@ import {
   isValidEmailAddress,
   resolveEffectiveRecipient,
 } from "./pilot-outbound-guard";
+import { labelBatchPart } from "./templates/contract-alert-batch-split";
 import {
   buildContractAlertBatchEmail,
   type ContractAlertBatchEmailItem,
@@ -30,6 +31,8 @@ export interface CreateAndSendContractAlertBatchInput {
   recipientUserId: string;
   deliveryEmail?: string;
   items: ContractAlertBatchSourceItem[];
+  /** REV.07.5: parte N de M quando o grupo foi dividido por tamanho (8 itens / 80 KB). Ausente = e-mail único. */
+  part?: { index: number; count: number };
 }
 
 export interface CreateAndSendContractAlertBatchResult {
@@ -195,14 +198,15 @@ export async function createAndSendContractAlertBatch(
     hasInlineLogo: logos.availability.maroon,
     hasInlineInvertedLogo: logos.availability.inverted,
   });
-  const signed = appendAccEmailSignature(built, inlineLogo !== null, false);
+  const labeled = input.part && input.part.count > 1 ? labelBatchPart(built, input.part.index, input.part.count) : built;
+  const signed = appendAccEmailSignature(labeled, inlineLogo !== null, false);
   const provider = getEmailProvider();
 
   let sent;
   try {
     sent = await provider.send({
       to: deliveryEmail,
-      subject: built.subject,
+      subject: labeled.subject,
       text: signed.text,
       html: signed.html,
       inlineImages: logos.images.length > 0 ? logos.images : undefined,
