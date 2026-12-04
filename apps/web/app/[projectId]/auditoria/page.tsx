@@ -13,7 +13,8 @@ import { EmptyState } from "@/components/shared/empty-state";
 import { getProjectMembers } from "@/lib/data";
 import { normalizeLegacyMojibake } from "@/lib/normalize-legacy-mojibake";
 import { FeatureInfo } from "@/components/shared/feature-info";
-import { AuditBottomPager, AuditFilterBar, auditHref, type AuditFilterState } from "@/components/audit/audit-filter-bar";
+import { AuditBottomPager, AuditFilterBar } from "@/components/audit/audit-filter-bar";
+import { auditHref, type AuditFilterState } from "@/lib/audit/audit-href";
 import {
   AUDIT_FILTERS,
   FAILURE_STATUS_LABELS,

@@ -7,14 +7,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { FeatureInfo } from "@/components/shared/feature-info";
+import { auditHref, type AuditFilterState } from "@/lib/audit/audit-href";
 
-export type AuditFilterState = {
-  tipo: string;
-  de: string;
-  ate: string;
-  responsavel: string;
-  q: string;
-};
+export type { AuditFilterState };
 
 type Props = {
   projectId: string;
@@ -25,19 +20,6 @@ type Props = {
   pageCount: number;
   totalMatching: number;
 };
-
-/** Monta a URL da Auditoria; os filtros ficam na URL (persistem ao atualizar e no histórico do navegador). */
-export function auditHref(projectId: string, state: AuditFilterState, page = 1): string {
-  const params = new URLSearchParams();
-  if (state.tipo && state.tipo !== "TODOS") params.set("tipo", state.tipo);
-  if (state.de) params.set("de", state.de);
-  if (state.ate) params.set("ate", state.ate);
-  if (state.responsavel) params.set("responsavel", state.responsavel);
-  if (state.q) params.set("q", state.q);
-  if (page > 1) params.set("pagina", String(page));
-  const query = params.toString();
-  return `/${projectId}/auditoria${query ? `?${query}` : ""}`;
-}
 
 export function AuditFilterBar({ projectId, state, filters, actorOptions, page, pageCount, totalMatching }: Props) {
   const router = useRouter();

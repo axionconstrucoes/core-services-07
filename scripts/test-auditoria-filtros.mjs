@@ -272,5 +272,16 @@ await check("tela: label novo, cabeçalho de Brasília, mensagem de vazio, sem l
   assert(page.includes('tipo: "INTEGRACOES"'), "o aviso de falhas deve levar ao filtro Integrações e falhas");
 });
 
+await check("regressão 04/12: função usada no servidor NÃO pode vir de módulo \"use client\"", () => {
+  const page = readFileSync(new URL("../apps/web/app/[projectId]/auditoria/page.tsx", import.meta.url), "utf8");
+  const bar = readFileSync(new URL("../apps/web/components/audit/audit-filter-bar.tsx", import.meta.url), "utf8");
+  const neutral = readFileSync(new URL("../apps/web/lib/audit/audit-href.ts", import.meta.url), "utf8");
+  assert(bar.startsWith('"use client"'));
+  assert(!bar.includes("export function auditHref"), "auditHref não pode ser definida no módulo cliente");
+  assert(page.includes('from "@/lib/audit/audit-href"') && page.includes("auditHref"), "a página deve importar auditHref do módulo neutro");
+  assert(!/auditHref[^;]*audit-filter-bar/.test(page));
+  assert(!/^["']use client["']/m.test(neutral));
+});
+
 console.log(`\nResultado: ${passed} OK, ${failed} FAIL`);
 if (failed > 0) process.exit(1);
