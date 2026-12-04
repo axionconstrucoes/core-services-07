@@ -188,3 +188,4 @@ scripts/test-gmail-per-mailbox.mjs
 scripts/test-gmail-per-mailbox-sql.mjs
 scripts/test-gmail-per-mailbox-breaker.mjs
 scripts/test-weg-rev05-cadastro.mjs
+scripts/test-gmail-part-ids.mjs
