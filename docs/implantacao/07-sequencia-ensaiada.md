@@ -82,3 +82,9 @@ Banco pequeno: 46 migrations em menos de 2 s de soma no ensaio local; as maiores
 ## 9. Como reexecutar o ensaio
 
 `ACC_REALPG_URL=postgres://...@127.0.0.1:55434/postgres ACC_REALPG_PKG_DIR=<pasta com pg> node scripts/ensaio-implantacao-ondas-realpg.mjs` (sem a variável é PULADO). Recusa qualquer host que não seja 127.0.0.1:55434, cria bases `acc_f4c_*` e as apaga. Variável opcional `ACC_ENSAIO_REPORT=<caminho>` regrava o relatório 08. O ensaio não contém comando de aplicação operacional (`test-implantacao-plano` continua validando isso).
+
+
+## Onda Q (REV.07.4/07.5, 03/12/2026)
+Cauda após a onda P: `20261217100000_sla_committed_deadline` (prazo comprometido). PENDENTE, nada aplicado em produção; só aplicada no acc-homolog. Sem tocar `record_risk_alert_action`.
+
+| Q | Prazo comprometido (REV.07.4/07.5): `20261217100000_sla_committed_deadline` , jobs de respostas `20261218100000_replies_jobs` e resposta parcial `20261219100000_contract_alert_batch_partial` (PENDENTES; nada aplicado em produção; só no acc-homolog). | cauda após P |

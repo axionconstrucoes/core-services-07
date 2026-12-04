@@ -643,7 +643,10 @@ export async function processSlaEscalationsAction(
       }
 
       const responsibles = areaResponsibles.find((item) => item.area === action.area);
-      const destination = resolveEscalationDestination(result.recommendedLevel, responsibles);
+      const destination = resolveEscalationDestination(result.recommendedLevel, responsibles, {
+        actionResponsibleUserId: action.responsibleUserId,
+        currentLevel: action.currentEscalationLevel,
+      });
 
       const { error: escalateError } = await supabase.rpc("escalate_sla_action", {
         p_action_id: action.id,
