@@ -109,7 +109,12 @@ export function isPreNetworkRetryable(
   if (row.projectId !== expected.projectId || row.caseId !== expected.caseId || row.recipientUserId !== expected.recipientUserId) return false;
   if (row.status !== "PENDING" || row.attemptCount >= MAX_SEND_ATTEMPTS) return false;
   if (row.providerMessageId || row.sentAt || row.emailId) return false;
-  return typeof row.lastError === "string" && row.lastError.includes(PILOT_SINGLE_PRE_NETWORK_MARKER);
+  if (typeof row.lastError === "string" && row.lastError.includes(PILOT_SINGLE_PRE_NETWORK_MARKER)) return true;
+  // ADIADA PELO GOVERNADOR (kill switch, limite hora/dia): o portão de capacidade roda ANTES da reivindicação, então a linha fica
+  // PENDING sem last_error. A reivindicação (lease) é o único passo que incrementa attempt_count, e ela precede o envio: attempt_count = 0
+  // + sem erro + sem indício de entrega prova que a linha NUNCA foi reivindicada e, portanto, nunca chegou à rede. Reentrada só ocorre
+  // dentro do envio único armado (caso+destinatário) e passa de novo pelo governador; não cria linha nova nem altera idempotency_key.
+  return row.attemptCount === 0 && (row.lastError === null || row.lastError === undefined || row.lastError === "");
 }
 
 export interface PilotSingleAlertResult {

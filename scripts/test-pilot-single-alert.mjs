@@ -583,6 +583,54 @@ await check("reentrada recusada: provider_message_id preenchido, status SENT, la
     assert(!isPreNetworkRetryable(undefined, exp), "sem linha retentado");
   }));
 
+await check("linha ADIADA pelo governador (PENDING, attempt_count=0, sem erro, sem entrega): reentrada reaproveita a MESMA linha, sem duplicar", () =>
+  withEnv({}, async () => {
+    const w = await preBlocked();
+    for (const o of w.rows) { o.attemptCount = 0; o.lastError = null; } // estado real do caso A em 05/12: nunca reivindicada
+    const before = w.store.state.outbox.map((o) => `${o.id}:${o.idempotencyKey}`).sort();
+    const dry = await runPilotSingleAlert({ caseId: w.highCase.id, dryRun: true, now: new Date(T0), store: w.store, provider: w.provider });
+    assert(dry.retried === 3 && dry.recipients.every((x) => x.outcome === "WOULD_RETRY" && x.retry), JSON.stringify(dry.recipients));
+    assert(w.rec.guarded.length === 0, "dry-run enviou");
+    const r = await runPilotSingleAlert({ caseId: w.highCase.id, now: new Date(T0), store: w.store, provider: w.provider });
+    assert(r.status === "EXECUTED" && r.sent === 3 && r.retried === 3, JSON.stringify(r));
+    assert(JSON.stringify(w.store.state.outbox.map((o) => `${o.id}:${o.idempotencyKey}`).sort()) === JSON.stringify(before), "criou linha nova ou trocou chave");
+  }));
+
+await check("reentrada de linha adiada só vale com attempt_count=0 e sem erro/entrega (qualquer dúvida => JA_EXISTE)", () => {
+  const base = { id: "1", idempotencyKey: "k", projectId: WEG, caseId: "c", recipientUserId: "u", status: "PENDING", providerMessageId: null, sentAt: null, emailId: null, lastError: null, attemptCount: 0 };
+  const exp = { projectId: WEG, caseId: "c", recipientUserId: "u", idempotencyKey: "k" };
+  assert(isPreNetworkRetryable(base, exp) === true, "linha adiada recusada");
+  assert(isPreNetworkRetryable({ ...base, lastError: "" }, exp) === true, "erro vazio recusado");
+  assert(!isPreNetworkRetryable({ ...base, attemptCount: 1 }, exp), "1 tentativa sem marcador retentada");
+  assert(!isPreNetworkRetryable({ ...base, lastError: "Falha de rede no provedor." }, exp), "erro sem marcador retentado");
+  assert(!isPreNetworkRetryable({ ...base, providerMessageId: "m" }, exp), "provider_message_id retentado");
+  assert(!isPreNetworkRetryable({ ...base, sentAt: "2026-12-05T00:00:00Z" }, exp), "sent_at retentado");
+  assert(!isPreNetworkRetryable({ ...base, emailId: "e" }, exp), "email_id retentado");
+  assert(!isPreNetworkRetryable({ ...base, status: "SKIPPED" }, exp), "SKIPPED retentado");
+  assert(!isPreNetworkRetryable({ ...base, caseId: "outro" }, exp), "outro caso retentado");
+});
+
+await check("REGRESSÃO DO CASO A: kill switch ligado => envio único armado NÃO envia, a linha fica PENDING/0 tentativas/intocada (repetível); ao desligar, a MESMA linha é enviada, sem duplicar", () =>
+  withEnv({ ACC_PROJECT_PILOT_TEST_GROUP: "" }, async () => {
+    const { GovernedEmailProvider } = await import("../apps/web/lib/email/governed-email-provider");
+    const w = await seeded();
+    const killed = new GovernedEmailProvider({ inner: w.provider, env: () => ({ ACC_ALERT_KILL_SWITCH: "true" }) });
+    const run = (provider) => runPilotSingleAlert({ caseId: w.highCase.id, recipientUserId: U.jaime, now: new Date(T0), store: w.store, provider });
+    const r1 = await run(killed);
+    assert(r1.sent === 0 && r1.failed === 0 && r1.skipped === 1, `1ª execução: ${JSON.stringify(r1)}`);
+    const row = () => w.store.state.outbox.filter((o) => o.idempotencyKey.includes(":PILOT_SINGLE:"));
+    assert(row().length === 1 && row()[0].status === "PENDING" && row()[0].attemptCount === 0 && !row()[0].lastError && !row()[0].providerMessageId && !row()[0].sentAt, JSON.stringify(row()));
+    const snapshot = JSON.stringify(row());
+    const r2 = await run(killed);
+    assert(r2.sent === 0 && JSON.stringify(row()) === snapshot && w.rec.guarded.length === 0, `2ª execução alterou a linha ou enviou: ${JSON.stringify(r2)}`);
+    const open = new GovernedEmailProvider({ inner: w.provider, env: () => ({}) });
+    const r3 = await run(open);
+    assert(r3.sent === 1 && r3.retried === 1 && row().length === 1 && row()[0].status === "SENT" && row()[0].attemptCount === 1, `3ª execução (kill switch desligado): ${JSON.stringify(r3)}`);
+    assert(w.rec.guarded.length === 1, `esperado exatamente 1 envio, obtido ${w.rec.guarded.length}`);
+    const r4 = await run(open);
+    assert(r4.sent === 0 && w.rec.guarded.length === 1, "reenvio após SENT");
+  }));
+
 await check("ciclo normal (mesmo com a flag ligada em memória) NÃO envia as linhas PILOT_SINGLE de caso de TESTE bloqueadas antes da rede", () =>
   withEnv({}, async () => {
     const w = await preBlocked();
