@@ -50,7 +50,8 @@ permissions:
 
 jobs:
   ingest:
-    if: ${{ vars.ACC_WEEKLY_REPORTS_ENABLED == 'true' }}
+    # Agendador unico = pg_cron: com ACC_SCHEDULER_PG_CRON_ENABLED=true o gatilho `schedule` deste arquivo NAO executa a ingestao (so dispatch do banco).
+    if: ${{ vars.ACC_WEEKLY_REPORTS_ENABLED == 'true' && (github.event_name != 'schedule' || vars.ACC_SCHEDULER_PG_CRON_ENABLED != 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
 

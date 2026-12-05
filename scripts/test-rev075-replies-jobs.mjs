@@ -20,6 +20,7 @@ t("REP-06", "Rota SSMA: modo repliesOnly retorna ANTES da varredura que notifica
 t("REP-07", "repliesOnly não combina com dryRun", () => /repliesOnly && dryRun/.test(route));
 t("REP-08", "sweepSsmaRepliesOnly NÃO notifica críticos, NÃO notifica atrasos, NÃO faz follow-up/escalonamento", () => { const b = body("sweepSsmaRepliesOnly"); return b.length > 200 && !/notifyCriticalRecord|loadOverdueActions|notifyEvent|followUpSsmaCorrectiveActions|loadTakeover/.test(b) && /sendPendingSsmaReplyConfirmations/.test(b); });
 t("REP-09", "Autenticação preservada: a rota exige CRON_SECRET ou o segredo do agendador SSMA (401 sem segredo)", () => /status: 401/.test(route) && /isCronRequestAuthorized\(request, process\.env\[SCHEDULER_SSMA_CRON_SECRET_ENV\]\)/.test(route));
+t("REP-10", "Workflow semanal: job ingest NAO roda por schedule quando o pg_cron e o agendador unico", () => { const lines = wf.replace(/\r/g, "").split("\n"); const i = lines.findIndex((l) => l === "  ingest:"); const c = lines.slice(i + 1, i + 5).find((l) => l.startsWith("    if:")) ?? ""; return c.includes("github.event_name != 'schedule'") && c.includes("ACC_SCHEDULER_PG_CRON_ENABLED != 'true'") && c.includes("ACC_WEEKLY_REPORTS_ENABLED == 'true'"); });
 for (const r of res.filter((x) => x.status !== "APROVADO")) console.log("FAIL", r.id, r.title, "->", r.obtained);
 console.log(`REV.07.5 replies: ${res.filter((x) => x.status === "APROVADO").length}/${res.length} aprovados`);
 if (process.argv[2]) writeFileSync(process.argv[2], JSON.stringify(res, null, 2));
