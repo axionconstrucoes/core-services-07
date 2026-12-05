@@ -1,3 +1,5 @@
+> **SUPERADO em 05/12/2026 por `ROTEIRO_PILOTO_WEG_CAMINHO_A.md`** (decisão: Caminho A, sem A2). Mantido para os detalhes dos cenários E1–E7 e AU1–AU10.
+
 # ROTEIRO DE RETOMADA — PILOTO WEG (testes A2, B, C, D) + homologação da página Auditoria
 
 Preparado em 05/12/2026 (madrugada). **Nada deste roteiro foi executado.** Cada etapa com efeito externo exige autorização específica do dono, no momento. Regras fixas: só destinatário **Reynaldo**, Cc **crm@**, `axion@` bloqueada, Carlos/Jaime/Corazza fora até o aceite individual, sem Bcc, um envio por vez.

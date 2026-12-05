@@ -33,3 +33,6 @@ Desligar o kill switch, armar envio único, enviar e-mail, criar caso, alterar o
 
 ## Atualizacao 2 — gate de publicacao
 Gate APROVADO REAL: tsc 0, lint 0 erros, next build OK, test:sql 14/14, test:email 33 OK, web 21/21. Push da branch feito (autorizado). PR NAO criado: sem gh/token; ver PENDENCIAS_USUARIO_ACC.md. Merge/deploy BLOQUEADOS ate o PR e o CI. Fases 02(adicionais), 07-12 parcialmente nao executadas.
+
+## Atualização 3 — fim da execução noturna
+Fases 02, 07–12 executadas (ver RELATORIO_MADRUGADA_ACC.md, relatório final). Regressão final: test:email OK, tsc 0, web 21/21. Único bloqueio: criação do PR. Retomada: ver "Comando de retomada" no relatório.

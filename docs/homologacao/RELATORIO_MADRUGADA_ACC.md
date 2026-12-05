@@ -97,3 +97,37 @@ Validação: `test-kill-switch-all-paths` 33/33; `test-alert-send-governor` 23/2
 
 ## 12. Decisões que dependem do dono
 (a) Caminho A (publicar correção) ou B (caso A2). (b) Autorizar PR da branch `test/kill-switch-regressao`. (c) Janela de envio (§6) — não executada. (d) Conferir Auth no painel Supabase.
+
+
+---
+# RELATÓRIO FINAL — MASTER 12 FASES (05/12/2026)
+Marcador "FIM DA ESPECIFICAÇÃO — ACC MASTER 12 FASES" lido. Decisão: **Caminho A**. Kill switch `true`, nenhum e-mail enviado, nada de produção alterado (outbox, jobs, envs, casos), sem A2, JARVIS/Segundo Cérebro/JEV intocados.
+
+| Fase | Estado | Resumo |
+|---|---|---|
+| 01 Preservação/inventário | APROVADO REAL | branch íntegra; diff salvo; varredura de segredos limpa; logs temporários removidos; baseline por leitura |
+| 02 Correção do caso A | APROVADO SIMULADO | `isPreNetworkRetryable` aceita linha nunca reivindicada; +10 testes (33 OK em test-pilot-single-alert): concorrência c/ kill switch, liberação concorrente = 1 envio, timeout ambíguo nunca reenvia, config inválida, replay, caso/destinatário divergente |
+| 03 Regressão | APROVADO REAL (local) | test:email 33 OK/0 falha; test:sql 14/14; web 21/21; tsc 0; lint 0 erros (14 avisos antigos); next build OK |
+| 04 GitHub/CI | PARCIAL | commits locais + push da branch (autorizado); workflows revisados (só `ci-pr-checks` em PR; nenhum em push); **PR não criado → BLOQUEADO** |
+| 05 Merge/deploy | BLOQUEADO | depende de PR + CI |
+| 06 Validação pós-deploy | BLOQUEADO | depende do deploy; leitura de produção atual: estável (ver matriz) |
+| 07 Respostas por e-mail (E1–E7) | APROVADO SIMULADO | cobertura mapeada em MATRIZ_HOMOLOGACAO_ACC.md; lacuna: teste dedicado a fuso America/Sao_Paulo em resposta atrasada |
+| 08 Agendadores/envio | APROVADO (análise) | MATRIZ_CAMINHOS_ENVIO.md; risco R1 (`alert-reminders`/`contract-alert-batches` sem guard) registrado, não corrigido |
+| 09 Auditoria/UI | PARCIAL | lógica: 16 OK; AU1–AU10 no navegador PENDENTE (exige sessão autenticada); 22 traduções extras em branch local `chore/auditoria-traducoes-extras` (7e034af6) |
+| 10 Gmail | APROVADO REAL (leitura) | job 6: 12/12 `succeeded` em 3 h; plano por caixa registrado a cada ciclo; sem 429 observado |
+| 11 Roteiro Caminho A | CONCLUÍDO | `ROTEIRO_PILOTO_WEG_CAMINHO_A.md` (portões, A→B→C→D, checklist do envio único, checklists Diretoria/Jaime/Carlos Evandro) |
+| 12 Fechamento | CONCLUÍDO | 3 relatórios atualizados + MATRIZ_HOMOLOGACAO_ACC, MATRIZ_CAMINHOS_ENVIO, PENDENCIAS_USUARIO_ACC, CHECKLIST_MANHA_ACC |
+
+**Testes:** reais (leitura de produção, execução local de suítes) vs simulados (provedores fake, PGlite, fixtures fictícias). Nenhum teste pulado. Falhas: nenhuma remanescente (1 falha transitória minha na criação dos testes — caminho de arquivo errado — corrigida).
+**Git:** `test/kill-switch-regressao` no remoto (9f9adb4a, 85ecacd8, c049ba55, + este commit); local separada: `chore/auditoria-traducoes-extras` (7e034af6, não publicada). Base 3e2f4d3f = produção atual (`dpl_ABj3JaSktmv5xReGQknH8R81MrHN`).
+**Produção (leitura 05/12 ~11:50Z):** kill switch true; caso A `e91b28e3…` PENDING/0 tentativas; outbox 37; jobs ativos 6,8,9,10,12,13; 0 respostas.
+**Limites de verificação:** sem acesso a `gh`/GitHub autenticado (PR/CI/variáveis de repo); envs lidas só por nome; Auditoria no navegador não executada (login); Gmail real não exercitado.
+
+## Pareceres
+- **GO/NO-GO produção da correção:** **GO condicional** — baixo risco, sem migration, testes verdes; condição: PR + CI integral verde e conferência pós-deploy (kill switch true, vars ausentes). Hoje **NO-GO por bloqueio operacional** (PR inexistente).
+- **GO/NO-GO preparação do piloto:** **GO** para preparar (roteiro e checklists prontos), sem executar.
+- **Envio real:** **NO-GO** sem autorização específica do operador (G8).
+- **Exigem operador:** abrir o PR; autorizar merge/deploy se preferir revisar; AU1–AU10; confirmar caixas/`crm@`/destino; autorização do envio do caso A; trocar a sessão do ChatGPT exposta.
+
+## Comando de retomada
+`cd C:\VIBE\PROJETOS\axion-ks-regressao && git status && git log --oneline -5` e informar: "PR #<n> aberto; retomar CI, revisão, merge e deploy controlado (Caminho A), kill switch TRUE, sem envio".
