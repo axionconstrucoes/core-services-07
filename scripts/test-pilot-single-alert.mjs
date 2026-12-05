@@ -643,5 +643,90 @@ await check("ciclo normal (mesmo com a flag ligada em memória) NÃO envia as li
     assert(w.rows.every((o) => o.status === "PENDING" && o.attemptCount === 1 && !o.providerMessageId), JSON.stringify(w.rows.map((o) => [o.status, o.attemptCount])));
   }));
 
+// ---------------------------------------------------------------- FASE 02 (MASTER 05/12): robustez do caso A
+async function deferredWorld() {
+  const { GovernedEmailProvider } = await import("../apps/web/lib/email/governed-email-provider");
+  const w = await seeded();
+  const rowsOf = () => w.store.state.outbox.filter((o) => o.idempotencyKey.includes(":PILOT_SINGLE:"));
+  const run = (provider) => runPilotSingleAlert({ caseId: w.highCase.id, recipientUserId: U.jaime, now: new Date(T0), store: w.store, provider });
+  const gov = (env, inner = w.provider) => new GovernedEmailProvider({ inner, env: () => env });
+  return { ...w, rowsOf, run, gov };
+}
+
+await check("CONCORRÊNCIA com kill switch ligado: 8 execuções simultâneas => 0 envios, 1 linha, PENDING/0 tentativas/sem erro, nenhum claim", () =>
+  withEnv({ ACC_PROJECT_PILOT_TEST_GROUP: "" }, async () => {
+    const d = await deferredWorld();
+    const killed = d.gov({ ACC_ALERT_KILL_SWITCH: "true" });
+    const rs = await Promise.all(Array.from({ length: 8 }, () => d.run(killed)));
+    assert(d.rec.guarded.length === 0 && rs.every((r) => r.sent === 0), `enviou com kill switch: ${JSON.stringify(rs.map((r) => r.sent))}`);
+    const rows = d.rowsOf();
+    assert(rows.length === 1 && rows[0].status === "PENDING" && rows[0].attemptCount === 0 && !rows[0].lastError && !rows[0].providerMessageId, JSON.stringify(rows));
+  }));
+
+await check("CONCORRÊNCIA na liberação: linha adiada + 8 execuções simultâneas com kill switch desligado => exatamente 1 envio, mesma linha, 1 tentativa", () =>
+  withEnv({ ACC_PROJECT_PILOT_TEST_GROUP: "" }, async () => {
+    const d = await deferredWorld();
+    await d.run(d.gov({ ACC_ALERT_KILL_SWITCH: "true" }));
+    const idBefore = d.rowsOf()[0].id;
+    const open = d.gov({});
+    await Promise.all(Array.from({ length: 8 }, () => d.run(open)));
+    assert(d.rec.guarded.length === 1, `esperado 1 envio, obtido ${d.rec.guarded.length}`);
+    const rows = d.rowsOf();
+    assert(rows.length === 1 && rows[0].id === idBefore && rows[0].status === "SENT" && rows[0].attemptCount === 1, JSON.stringify(rows));
+  }));
+
+await check("TIMEOUT AMBÍGUO após a reentrada: a linha NUNCA é reenviada às cegas (fica bloqueada, 1 chamada ao provedor) nem por 6 execuções simultâneas", () =>
+  withEnv({ ACC_PROJECT_PILOT_TEST_GROUP: "" }, async () => {
+    const d = await deferredWorld();
+    await d.run(d.gov({ ACC_ALERT_KILL_SWITCH: "true" }));
+    let calls = 0;
+    const timeout = { send: async () => { calls += 1; throw new EmailSendError("ETIMEDOUT: resposta do Gmail não recebida (resultado desconhecido)"); } };
+    const open = d.gov({}, timeout);
+    const first = await d.run(open);
+    assert(calls === 1 && first.sent === 0, `1ª: calls=${calls} ${JSON.stringify(first)}`);
+    const snap = JSON.stringify(d.rowsOf());
+    const again = await Promise.all(Array.from({ length: 6 }, () => d.run(open)));
+    assert(calls === 1, `reenvio às cegas após timeout ambíguo (${calls} chamadas)`);
+    assert(again.every((r) => r.sent === 0 && r.retried === 0), JSON.stringify(again.map((r) => [r.status, r.blockedReason])));
+    assert(JSON.stringify(d.rowsOf()) === snap, "a linha mudou após o timeout ambíguo");
+  }));
+
+await check("CONFIGURAÇÃO INVÁLIDA do kill switch (vazio, TRUE, 1, 'false ') => nada é enviado e a linha segue intocada", () =>
+  withEnv({ ACC_PROJECT_PILOT_TEST_GROUP: "" }, async () => {
+    const d = await deferredWorld();
+    for (const bad of ["", "TRUE", "1", "false ", "off"]) {
+      await d.run(d.gov({ ACC_ALERT_KILL_SWITCH: bad }));
+    }
+    const rows = d.rowsOf();
+    assert(d.rec.guarded.length === 0, `enviou com config inválida (${d.rec.guarded.length})`);
+    assert(rows.length <= 1 && rows.every((o) => o.status === "PENDING" && o.attemptCount === 0 && !o.providerMessageId && !o.sentAt), JSON.stringify(rows));
+  }));
+
+await check("REPLAY/IDEMPOTÊNCIA: após SENT, 6 replays simultâneos => 0 novos envios e a linha não muda", () =>
+  withEnv({ ACC_PROJECT_PILOT_TEST_GROUP: "" }, async () => {
+    const d = await deferredWorld();
+    const open = d.gov({});
+    await d.run(open);
+    const snap = JSON.stringify(d.rowsOf());
+    await Promise.all(Array.from({ length: 6 }, () => d.run(open)));
+    assert(d.rec.guarded.length === 1 && JSON.stringify(d.rowsOf()) === snap, "replay reenviou ou alterou a linha");
+  }));
+
+await check("CASO/DESTINATÁRIO DIVERGENTE: linha adiada de OUTRO destinatário/caso nunca é reaproveitada para a seleção atual", () => {
+  const exp = { projectId: WEG, caseId: "c", recipientUserId: "u", idempotencyKey: "k" };
+  const base = { id: "1", idempotencyKey: "k", projectId: WEG, caseId: "c", recipientUserId: "u", status: "PENDING", providerMessageId: null, sentAt: null, emailId: null, lastError: null, attemptCount: 0 };
+  assert(isPreNetworkRetryable(base, exp) === true, "linha correta recusada");
+  assert(!isPreNetworkRetryable({ ...base, recipientUserId: "outro" }, exp), "outro destinatário reaproveitado");
+  assert(!isPreNetworkRetryable({ ...base, idempotencyKey: "k2" }, exp), "outra chave reaproveitada");
+  assert(!isPreNetworkRetryable({ ...base, projectId: "outro-projeto" }, exp), "outro projeto reaproveitado");
+});
+
+await check("SEM ARMAMENTO: o motor puro não é o portão — a autorização do servidor recusa envio real sem caso/destinatário armados (ver teste de autorização)", () => {
+  const src = fs.readFileSync(new URL("../apps/web/lib/risk-alerts/run-pilot-single-alert.ts", import.meta.url), "utf8");
+  assert(/authorizePilotSingleRequest/.test(src), "autorização do servidor ausente do módulo");
+  const route = fs.readFileSync(new URL("../apps/web/app/api/cron/risk-alerts/route.ts", import.meta.url), "utf8");
+  assert(/authorizePilotSingleRequest/.test(route), "rota não chama a autorização");
+});
+
 console.log(`\n${passed} OK, ${failed} falha(s)`);
 process.exit(failed ? 1 : 0);
