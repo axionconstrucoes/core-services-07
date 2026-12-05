@@ -30,3 +30,6 @@ Desligar o kill switch, armar envio único, enviar e-mail, criar caso, alterar o
 - Fase 03 APROVADO REAL (parcial): `npm run test:email` 33 OK/0 falha (inclui test-kill-switch-all-paths e test-pilot-single-alert 26 OK); `npm test --workspace=apps/web` 21/21; `tsc --noEmit` exit 0; eslint nos 2 arquivos alterados sem erros. PENDENTES: `test:sql`, `next build`, lint do repositório inteiro.
 - Fase 04: commit LOCAL feito; **push/PR/merge/deploy NÃO realizados** — falta autorização explícita do operador (CLAUDE.md regra 15). Workflows disparados por PR: apenas `ci-pr-checks.yml` (sem envio). Nenhum workflow roda em push; deploy da Vercel por merge em main deve ser tratado como publicação.
 - Produção: nada alterado nesta execução (kill switch, variáveis, outbox, jobs).
+
+## Atualizacao 2 — gate de publicacao
+Gate APROVADO REAL: tsc 0, lint 0 erros, next build OK, test:sql 14/14, test:email 33 OK, web 21/21. Push da branch feito (autorizado). PR NAO criado: sem gh/token; ver PENDENCIAS_USUARIO_ACC.md. Merge/deploy BLOQUEADOS ate o PR e o CI. Fases 02(adicionais), 07-12 parcialmente nao executadas.
