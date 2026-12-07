@@ -113,3 +113,35 @@ export const FAILURE_CLASS_NOTES: Record<PersistedFailureClass, string> = {
   UNCERTAIN: "resultado incerto (o provedor pode ter aceitado); sem nova tentativa automática — verificar Enviados antes de reenviar",
   EXHAUSTED: "limite de tentativas atingido; sem nova tentativa automática",
 };
+
+// ---------------------------------------------------------------- evidência de bloqueio pelo governador (antes do provedor)
+
+/** Chave em payload_summary (jsonb): uma entrada por tentativa reivindicada que o governador barrou ANTES de chamar o provedor. */
+export const GOVERNOR_BLOCKS_KEY = "governorBlocks";
+
+/** Motivos que provam "não saiu". DUPLICATE fica de fora: indica outra admissão da mesma chave (entrega possível). */
+const PRE_PROVIDER_BLOCK_REASONS: ReadonlySet<string> = new Set(["INVALID_CONFIG", "KILL_SWITCH", "NO_GOVERNANCE_CONTEXT", "TYPE_UNKNOWN", "SOURCE_NOT_ENABLED", "TYPE_NOT_ENABLED", "PROJECT_NOT_ENABLED", "PRODUCTION_REQUIRES_ALLOWLIST_AND_LIMIT", "NO_PROJECT_CONTEXT", "LEDGER_UNAVAILABLE", "HOURLY_LIMIT", "DAILY_LIMIT"]);
+
+type GovernorBlock = { attempt?: unknown; reason?: unknown; at?: unknown; admissionId?: unknown };
+const blocksOf = (payload: Record<string, unknown> | null | undefined): GovernorBlock[] => (Array.isArray(payload?.[GOVERNOR_BLOCKS_KEY]) ? (payload[GOVERNOR_BLOCKS_KEY] as GovernorBlock[]) : []);
+
+/** payload_summary com o bloqueio da tentativa `attempt` anexado; motivo que não prova "não saiu" => payload inalterado. */
+export function withGovernorBlock(payload: Record<string, unknown> | null | undefined, attempt: number, reason: string, at: string, admissionId?: string): Record<string, unknown> {
+  const base = payload ?? {};
+  return PRE_PROVIDER_BLOCK_REASONS.has(reason) ? { ...base, [GOVERNOR_BLOCKS_KEY]: [...blocksOf(base), { attempt, reason, at, ...(admissionId ? { admissionId } : {}) }] } : base;
+}
+
+/** Ids das admissões que ficaram sem RELEASED, vinculados a bloqueios desta linha. */
+export function orphanAdmissionIds(payload: Record<string, unknown> | null | undefined): string[] {
+  return blocksOf(payload).flatMap((b) => (typeof b?.admissionId === "string" ? [b.admissionId] : []));
+}
+
+/**
+ * TODAS as tentativas reivindicadas (1..attemptCount) terminaram em bloqueio do governador antes do provedor. Uma só tentativa sem
+ * essa prova (falha de transporte, resultado incerto, processo morto com a linha reivindicada) => false, para sempre.
+ */
+export function isProvenGovernorBlockHistory(payload: Record<string, unknown> | null | undefined, attemptCount: number): boolean {
+  if (!Number.isInteger(attemptCount) || attemptCount < 1) return false;
+  const proven = new Set(blocksOf(payload).filter((b) => typeof b?.reason === "string" && PRE_PROVIDER_BLOCK_REASONS.has(b.reason)).map((b) => b.attempt));
+  return Array.from({ length: attemptCount }, (_, i) => i + 1).every((n) => proven.has(n));
+}

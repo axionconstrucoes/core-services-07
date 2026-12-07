@@ -39,7 +39,7 @@ import { hashReplyToken, type InboundHeaders } from "./replies/reply-pipeline";
 import type { PersistedOutboxEntry, RiskAlertStore } from "./store";
 import type { ExpertId, IngestionAlertSeverityMap, LinkedSlaActionState, RecipientProfile, RiskCaseRecord } from "./types";
 import { CLAIM_LEASE_MS, MAX_SEND_ATTEMPTS } from "./types";
-import { failureOutcome } from "@/lib/email/outbound-delivery";
+import { failureOutcome, withGovernorBlock } from "@/lib/email/outbound-delivery";
 import { buildCorrelationIndex, type CorrelationCaseRow, type CorrelationConversationRow, type CorrelationMessageRow } from "./replies/build-correlation-index";
 
 type Client = SupabaseClient;
@@ -551,7 +551,7 @@ export function createSupabaseRiskAlertStore(client: Client): RiskAlertStore {
       if (idempotencyKeys.length === 0) return [];
       const { data, error } = await client
         .from("risk_alert_outbox")
-        .select("id,idempotency_key,project_id,case_id,recipient_user_id,status,provider_message_id,sent_at,email_id,last_error,attempt_count")
+        .select("id,idempotency_key,project_id,case_id,recipient_user_id,status,provider_message_id,sent_at,email_id,last_error,attempt_count,payload_summary")
         .eq("project_id", projectId)
         .in("idempotency_key", idempotencyKeys);
       fail("Falha ao ler estado da outbox para retentativa", error);
@@ -567,6 +567,7 @@ export function createSupabaseRiskAlertStore(client: Client): RiskAlertStore {
         emailId: s(row.email_id),
         lastError: s(row.last_error),
         attemptCount: Number(row.attempt_count ?? 0),
+        payloadSummary: (row.payload_summary as Record<string, unknown>) ?? {},
       }));
     },
 
@@ -622,38 +623,63 @@ export function createSupabaseRiskAlertStore(client: Client): RiskAlertStore {
       fail("Falha ao marcar envio", error);
     },
 
-    // Reivindicação (lease) ATÔMICA antes de enviar: um único UPDATE condicional por status PENDING, contador
-    // igual ao lido e SEM lease vigente (claimed_at nulo ou expirado). Em Postgres (READ COMMITTED) o concorrente
-    // que esperava o lock reavalia o WHERE e atualiza 0 linhas — só UM ciclo vence e envia, inclusive quando o
-    // segundo ciclo começa depois que o primeiro já reivindicou e ainda não terminou o envio. Exige a coluna
-    // claimed_at (migration 20261029100000): sem ela a reivindicação falha e NADA é enviado (falha fechada).
+    // Reivindicação (lease) ATÔMICA antes de enviar: um único UPDATE condicional por status PENDING, contador igual ao lido e SEM
+    // reivindicação (claimed_at nulo). Em Postgres (READ COMMITTED) o concorrente que esperava o lock reavalia o WHERE e atualiza 0
+    // linhas — só UM ciclo vence e envia. Reivindicação que expira SEM desfecho (processo morreu ou o resultado não pôde ser gravado)
+    // nunca é reenviada: o provedor pode ter aceitado, então a linha vira FAILED/UNCERTAIN. Exige a coluna claimed_at (migration
+    // 20261029100000): sem ela a reivindicação falha e NADA é enviado (falha fechada).
     async claimOutbox(id, nowIso) {
-      const { data: row } = await client.from("risk_alert_outbox").select("status,attempt_count").eq("id", id).maybeSingle();
+      const { data: row } = await client.from("risk_alert_outbox").select("status,attempt_count,claimed_at").eq("id", id).maybeSingle();
       if (!row || row.status !== "PENDING") return false;
+      if (row.claimed_at) {
+        await client
+          .from("risk_alert_outbox")
+          .update({ status: "FAILED", failure_class: "UNCERTAIN", last_error: "Reivindicação expirada sem registro do resultado — verificar Enviados antes de qualquer reenvio.", claimed_at: null })
+          .eq("id", id)
+          .eq("status", "PENDING")
+          .lt("claimed_at", new Date(new Date(nowIso).getTime() - CLAIM_LEASE_MS).toISOString());
+        return false;
+      }
       const attempts = Number(row.attempt_count ?? 0);
       if (attempts >= MAX_SEND_ATTEMPTS) return false;
-      const leaseCutoff = new Date(new Date(nowIso).getTime() - CLAIM_LEASE_MS).toISOString();
       const { data: claimed, error } = await client
         .from("risk_alert_outbox")
         .update({ attempt_count: attempts + 1, claimed_at: nowIso })
         .eq("id", id)
         .eq("status", "PENDING")
         .eq("attempt_count", attempts)
-        .or(`claimed_at.is.null,claimed_at.lt.${leaseCutoff}`)
+        .is("claimed_at", null)
         .select("id");
       if (error) return false;
       return (claimed ?? []).length === 1;
     },
 
     async markFailed(id, sanitizedError, options = {}) {
-      const { data } = await client.from("risk_alert_outbox").select("attempt_count").eq("id", id).maybeSingle();
+      // PERMANENTE/INCERTA com a tentativa já contada pela reivindicação: o estado final NÃO depende de leitura (se dependesse, uma
+      // leitura com erro deixaria a linha PENDING, sem o estado final). attempt_count e payload_summary não são tocados.
+      if (options.attemptAlreadyClaimed && (options.failureClass === "PERMANENT" || options.failureClass === "UNCERTAIN")) {
+        const { error } = await client
+          .from("risk_alert_outbox")
+          .update({ status: "FAILED", last_error: sanitizedError, failure_class: options.failureClass, claimed_at: null })
+          .eq("id", id)
+          .neq("status", "SENT");
+        fail("Falha ao registrar erro de envio", error);
+        return;
+      }
+      const { data, error: readError } = await client.from("risk_alert_outbox").select("attempt_count,payload_summary").eq("id", id).maybeSingle();
+      // Nas demais, sem a leitura gravar zeraria o contador e apagaria o payload: falha aqui. Se a linha estava reivindicada, antes
+      // libera SÓ a reivindicação (nada saiu, a retentativa continua valendo); presa, ela expiraria e viraria resultado incerto.
+      if (readError && options.attemptAlreadyClaimed) {
+        await client.from("risk_alert_outbox").update({ claimed_at: null, last_error: sanitizedError, failure_class: "RETRYABLE" }).eq("id", id).eq("status", "PENDING");
+      }
+      fail("Falha ao ler a linha antes de registrar erro de envio", readError);
       // Com a linha já reivindicada (claimOutbox) a tentativa JÁ foi contada: não conta duas vezes.
       const attempts = Number(data?.attempt_count ?? 0) + (options.attemptAlreadyClaimed ? 0 : 1);
       // PERMANENTE/INCERTA: falha final já (sem retentativa automática); transitória: limite MAX_SEND_ATTEMPTS.
       const outcome = failureOutcome(options.failureClass ?? "RETRYABLE", attempts, MAX_SEND_ATTEMPTS);
       const { error } = await client
         .from("risk_alert_outbox")
-        .update({ status: outcome.terminal ? "FAILED" : "PENDING", attempt_count: attempts, last_error: sanitizedError, failure_class: outcome.failureClass, claimed_at: null })
+        .update({ status: outcome.terminal ? "FAILED" : "PENDING", attempt_count: attempts, last_error: sanitizedError, failure_class: outcome.failureClass, claimed_at: null, ...(options.governorBlockReason ? { payload_summary: withGovernorBlock(data?.payload_summary as Record<string, unknown>, attempts, options.governorBlockReason, new Date().toISOString(), options.governorBlockAdmissionId) } : {}) })
         .eq("id", id)
         // Uma linha já aceita pelo provedor nunca regride (o banco também recusa).
         .neq("status", "SENT");

@@ -301,6 +301,8 @@ export interface Suppression {
   detail: string;
   type: AlertType | null;
   projectId: string | null;
+  /** Admissão desta decisão que pode ter ficado ADMITTED sem RELEASED (a devolução falhou). Nada chegou ao provedor. */
+  orphanAdmissionId?: string;
 }
 export type AdmissionResult = Admission | Suppression;
 
@@ -338,8 +340,8 @@ export async function admitAlertSend(input: AdmitInput): Promise<AdmissionResult
     await auditSuppression(input, s);
     return s;
   }
-  const suppress = async (reason: GovernorSuppressionReason, detail: string): Promise<Suppression> => {
-    const s: Suppression = { allow: false, reason, detail, type: base.type, projectId };
+  const suppress = async (reason: GovernorSuppressionReason, detail: string, orphanAdmissionId?: string): Promise<Suppression> => {
+    const s: Suppression = { allow: false, reason, detail, type: base.type, projectId, ...(orphanAdmissionId ? { orphanAdmissionId } : {}) };
     await auditSuppression(input, s);
     return s;
   };
@@ -350,6 +352,8 @@ export async function admitAlertSend(input: AdmitInput): Promise<AdmissionResult
   if (!projectId) return suppress("NO_PROJECT_CONTEXT", "limite ativo, mas o envio não informa o projeto");
   if (!input.ledger) return suppress("LEDGER_UNAVAILABLE", "ledger indisponível com limite ativo");
 
+  // Admissão própria que pode ter sido gravada: se a decisão falhar, é devolvida (nada saiu), senão a retentativa vira DUPLICATE.
+  let own: { ledger: GovernorLedger; id: string } | null = null;
   try {
     const ledger = typeof input.ledger === "function" ? input.ledger() : input.ledger;
     const keyHash = hashDedupKey(ctx?.dedupKey ?? `__nokey__:${input.newId()}`);
@@ -357,6 +361,7 @@ export async function admitAlertSend(input: AdmitInput): Promise<AdmissionResult
       return await suppress("DUPLICATE", "evento já admitido na janela de 24 h (proteção contra reenvio)");
     }
     const admissionId = `${keyHash}.${input.newId()}`;
+    own = { ledger, id: admissionId };
     // Inserir PRIMEIRO e ranquear DEPOIS: instâncias simultâneas se enxergam e só as primeiras `limite` (ordem determinística) seguem.
     await ledger.record({
       action: GOVERNOR_ACTIONS.ADMITTED,
@@ -378,17 +383,34 @@ export async function admitAlertSend(input: AdmitInput): Promise<AdmissionResult
     }
     return { allow: true, source: base.source, type: base.type, admissionId, projectId };
   } catch {
-    return suppress("LEDGER_UNAVAILABLE", "falha ao consultar/gravar o ledger persistente (fail-closed)");
+    const released = own ? await releaseAdmission(own.ledger, { allow: true, source: base.source, type: base.type, admissionId: own.id, projectId }, now, "ADMISSION_FAILED") : true;
+    return suppress("LEDGER_UNAVAILABLE", "falha ao consultar/gravar o ledger persistente (fail-closed)", released ? undefined : own?.id);
   }
 }
 
 /** Devolve a admissão (a mensagem COM CERTEZA não saiu): libera a cota e permite nova tentativa do mesmo evento. */
-export async function releaseAdmission(ledger: GovernorLedger | null, admission: Admission, now: Date, reason: string): Promise<void> {
-  if (!ledger || !admission.admissionId || !admission.projectId) return;
+export async function releaseAdmission(ledger: GovernorLedger | null, admission: Admission, now: Date, reason: string): Promise<boolean> {
+  if (!ledger || !admission.admissionId || !admission.projectId) return true;
   try {
     await ledger.record({ action: GOVERNOR_ACTIONS.RELEASED, projectId: admission.projectId, entityId: admission.admissionId, detail: { reason, at: now.toISOString() } });
   } catch {
     // Sem liberar, a cota fica consumida: errar para o lado de enviar MENOS.
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Devolve UMA admissão órfã identificada pela própria linha que a originou. O id precisa pertencer à chave de deduplicação informada;
+ * repetir é seguro (o saldo líquido é calculado por conjunto de ids). false = nada garantido (o chamador mantém a linha bloqueada).
+ */
+export async function releaseOrphan(ledger: GovernorLedger, input: { projectId: string; dedupKey: string; admissionId: string }, now: Date): Promise<boolean> {
+  if (!input.admissionId.startsWith(`${hashDedupKey(input.dedupKey)}.`)) return false;
+  try {
+    await ledger.record({ action: GOVERNOR_ACTIONS.RELEASED, projectId: input.projectId, entityId: input.admissionId, detail: { reason: "ADMISSION_FAILED_RECOVERY", at: now.toISOString() } });
+    return true;
+  } catch {
+    return false;
   }
 }
 

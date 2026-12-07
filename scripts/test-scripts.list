@@ -184,6 +184,7 @@ scripts/test-compat-app-antigo.mjs
 scripts/test-homolog-executor-api-pronto.mjs
 scripts/test-alert-send-governor.mjs
 scripts/test-alert-send-governor-sql.mjs
+scripts/test-risk-alert-outbox-terminal-sql.mjs
 scripts/test-auditoria-filtros.mjs
 scripts/test-gmail-per-mailbox.mjs
 scripts/test-gmail-per-mailbox-sql.mjs

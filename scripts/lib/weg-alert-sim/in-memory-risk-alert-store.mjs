@@ -12,6 +12,8 @@ const { buildCorrelationIndex } = await import("../../../apps/web/lib/risk-alert
 // Mesmo helper do store real: caso de TESTE do piloto fica fora do planejamento do ciclo.
 const { isPilotTestCase } = await import("../../../apps/web/lib/risk-alerts/pilot-test-case");
 
+const { withGovernorBlock } = await import("../../../apps/web/lib/email/outbound-delivery");
+
 const MAX_SEND_ATTEMPTS = 3;
 const LEASE_MS = 10 * 60 * 1000; // = CLAIM_LEASE_MS de apps/web/lib/risk-alerts/types.ts
 
@@ -217,6 +219,7 @@ export function createInMemoryRiskAlertStore(world) {
           emailId: o.emailId ?? null,
           lastError: o.lastError ?? null,
           attemptCount: o.attemptCount,
+          payloadSummary: o.payloadSummary ?? {},
         }));
     },
 
@@ -260,17 +263,21 @@ export function createInMemoryRiskAlertStore(world) {
       });
     },
     // Modelo do UPDATE condicional do store real (lease): lê, cede o turno (latência de rede) e só grava se
-    // status/contador continuarem iguais ao lido E não houver lease vigente (claimedAt). world.legacyNoClaim=true
+    // status/contador continuarem iguais ao lido E a linha não estiver reivindicada (claimedAt). world.legacyNoClaim=true
     // reproduz o comportamento ANTERIOR (sem reivindicação) para demonstrar a duplicidade.
     async claimOutbox(id, nowIso) {
       if (world.legacyNoClaim) return true;
       const row = state.outbox.find((o) => o.id === id);
       if (!row || row.status !== "PENDING" || row.attemptCount >= MAX_SEND_ATTEMPTS) return false;
+      const cutoff = new Date(new Date(nowIso).getTime() - LEASE_MS).toISOString();
+      if (row.claimedAt) {
+        // Mesma regra do store real: reivindicação expirada sem desfecho vira resultado incerto, nunca reenvio.
+        if (row.claimedAt < cutoff) Object.assign(row, { status: "FAILED", failureClass: "UNCERTAIN", claimedAt: null });
+        return false;
+      }
       const observed = row.attemptCount;
       await new Promise((resolve) => setImmediate(resolve));
-      const cutoff = new Date(new Date(nowIso).getTime() - LEASE_MS).toISOString();
-      if (row.status !== "PENDING" || row.attemptCount !== observed) return false;
-      if (row.claimedAt && row.claimedAt >= cutoff) return false;
+      if (row.status !== "PENDING" || row.attemptCount !== observed || row.claimedAt) return false;
       row.attemptCount = observed + 1;
       row.claimedAt = nowIso;
       return true;
@@ -286,6 +293,7 @@ export function createInMemoryRiskAlertStore(world) {
       row.failureClass = terminalClass ? options.failureClass : row.attemptCount >= MAX_SEND_ATTEMPTS ? "EXHAUSTED" : "RETRYABLE";
       row.claimedAt = null;
       row.lastError = message;
+      if (options.governorBlockReason) row.payloadSummary = withGovernorBlock(row.payloadSummary, row.attemptCount, options.governorBlockReason, new Date().toISOString(), options.governorBlockAdmissionId);
     },
     async markSkipped(id, reason) {
       const row = state.outbox.find((o) => o.id === id);

@@ -35,7 +35,9 @@ import type { SlaArea, SlaRiskLevel } from "@/lib/sla/types";
 
 import { blockerToSuppressionReason, evaluatePilotReadiness, isSeverityMapComplete } from "./pilot-readiness";
 import { evaluateRecipient } from "./plan-risk-alerts";
-import { sendPlanned, type SendContext } from "./run-risk-alert-cycle";
+import { isProvenGovernorBlockHistory } from "@/lib/email/outbound-delivery";
+import { isPilotTestCase } from "./pilot-test-case";
+import { auditStateReadDeferrals, sendPendingRow, sendPlanned, type SendContext } from "./run-risk-alert-cycle";
 import { extractGmailSendDiagnosticText } from "@/lib/email/gmail-send-error";
 import type { OutboxRetryInfo, RiskAlertStore } from "./store";
 import { createSupabaseRiskAlertStore } from "./supabase-store";
@@ -48,8 +50,8 @@ export const PILOT_SINGLE_CASE_ENV = "ACC_PILOT_SINGLE_ALERT_CASE_ID";
 export const PILOT_SINGLE_RECIPIENT_ENV = "ACC_PILOT_SINGLE_ALERT_RECIPIENT_ID";
 
 export type PilotSingleRequestDecision =
-  | { ok: true; caseId: string; recipientUserId: string | null; dryRun: boolean }
-  | { ok: false; status: 403; error: string };
+  | { ok: true; caseId: string; recipientUserId: string | null; dryRun: boolean; stage: "alert" | "confirmation" }
+  | { ok: false; status: 400 | 403; error: string };
 
 /**
  * Autoriza (no SERVIDOR) uma requisição do envio único. null => a requisição não é do envio único (ciclo normal).
@@ -60,6 +62,10 @@ export type PilotSingleRequestDecision =
 export function authorizePilotSingleRequest(params: URLSearchParams, env: Record<string, string | undefined> = process.env): PilotSingleRequestDecision | null {
   const caseParam = params.get("pilotSingleCase");
   if (caseParam === null) return null;
+  // Estágio desconhecido nunca cai no envio do alerta (erro de digitação não envia nada).
+  const stageParam = params.get("pilotSingleStage");
+  if (stageParam !== null && stageParam !== "confirmation") return { ok: false, status: 400, error: "Estágio do envio único inválido." };
+  const stage = stageParam === "confirmation" ? "confirmation" : "alert";
   const dryRun = params.get("dryRun") === "1";
   const recipient = (params.get("pilotSingleRecipient") ?? "").trim().toLowerCase() || null;
   if (!dryRun) {
@@ -70,7 +76,7 @@ export function authorizePilotSingleRequest(params: URLSearchParams, env: Record
       if (!armedRecipient || armedRecipient !== recipient) return { ok: false, status: 403, error: "Execução única não armada para este destinatário." };
     }
   }
-  return { ok: true, caseId: caseParam, recipientUserId: recipient, dryRun };
+  return { ok: true, caseId: caseParam, recipientUserId: recipient, dryRun, stage };
 }
 
 export type PilotSingleAlertStatus = "BLOCKED" | "DRY_RUN" | "EXECUTED" | "ALREADY_SENT";
@@ -110,6 +116,8 @@ export function isPreNetworkRetryable(
   if (row.status !== "PENDING" || row.attemptCount >= MAX_SEND_ATTEMPTS) return false;
   if (row.providerMessageId || row.sentAt || row.emailId) return false;
   if (typeof row.lastError === "string" && row.lastError.includes(PILOT_SINGLE_PRE_NETWORK_MARKER)) return true;
+  // Barrada pelo governador DEPOIS da reivindicação: só com evidência estruturada em TODAS as tentativas já gastas.
+  if (isProvenGovernorBlockHistory(row.payloadSummary, row.attemptCount)) return true;
   // ADIADA PELO GOVERNADOR (kill switch, limite hora/dia): o portão de capacidade roda ANTES da reivindicação, então a linha fica
   // PENDING sem last_error. A reivindicação (lease) é o único passo que incrementa attempt_count, e ela precede o envio: attempt_count = 0
   // + sem erro + sem indício de entrega prova que a linha NUNCA foi reivindicada e, portanto, nunca chegou à rede. Reentrada só ocorre
@@ -350,6 +358,7 @@ export async function runPilotSingleAlert(options: RunPilotSingleAlertOptions): 
     else if (outcome === "FAILED") result.failed += 1;
     else result.skipped += 1;
   }
+  await auditStateReadDeferrals(ctx);
   // Diagnóstico útil e SEGURO para o workflow: só o trecho normalizado (allowlist) gravado em last_error. Leitura apenas; não altera a outbox.
   if (result.failed > 0 && store.loadOutboxRetryInfo) {
     const failedRows = recipients.filter((r) => r.outcome === "FAILED");
@@ -361,3 +370,88 @@ export async function runPilotSingleAlert(options: RunPilotSingleAlertOptions): 
   return { ...result, status: "EXECUTED" };
 }
 
+export interface PilotSingleConfirmationResult {
+  status: "BLOCKED" | "DRY_RUN" | "EXECUTED" | "NOTHING_PENDING";
+  blockedReason: string | null;
+  caseId: string;
+  /** Confirmações pendentes do caso para o destinatário armado (cada execução envia no máximo UMA, a mais antiga). */
+  pending: number;
+  sent: number;
+  failed: number;
+  skipped: number;
+}
+
+/**
+ * Entrega a CONFIRMAÇÃO de uma resposta por e-mail de um caso de TESTE do piloto. O ciclo normal barra toda mensagem de caso de
+ * teste (isPilotTestCaseSendBlocked), então sem este estágio a confirmação nunca sairia. Mesmo armamento do envio único (caso +
+ * destinatário) e mesmo governador. Não planeja, não escalona e não cria linha: só entrega uma linha ACTION_CONFIRMATION que a
+ * própria resposta gravou e que nunca
+ * chegou ao provedor (attempt_count = 0, ou todas as tentativas barradas pelo governador com evidência estruturada). Aceita caso já ENCERRADO (confirmação de RESOLVIDO).
+ */
+export async function runPilotSingleConfirmation(options: RunPilotSingleAlertOptions): Promise<PilotSingleConfirmationResult> {
+  const caseId = options.caseId.trim().toLowerCase();
+  const none = { blockedReason: null, caseId, pending: 0, sent: 0, failed: 0, skipped: 0 };
+  const block = (blockedReason: string): PilotSingleConfirmationResult => ({ ...none, status: "BLOCKED", blockedReason });
+  const recipientUserId = options.recipientUserId?.trim().toLowerCase() || null;
+  if (!UUID.test(caseId)) return block("CASE_ID_INVALID");
+  if (!recipientUserId) return block("RECIPIENT_SELECTION_REQUIRED");
+  if (!UUID.test(recipientUserId)) return block("RECIPIENT_ID_INVALID");
+  if (!isWeeklyReportsEnabled()) return block("FEATURE_DISABLED");
+
+  const profile = resolveProjectPilotProfile();
+  if (!profile.configured || !profile.valid) return block("PILOT_PROFILE_INVALID");
+  const projectId = profile.projectId;
+  if (!resolveProjectPilotParticipants(projectId)) return block("PILOT_DELIVERY_NOT_ACTIVE");
+
+  const store = options.store ?? createSupabaseRiskAlertStore(createSupabaseAdminClient());
+  const snapshot = await store.loadProjectSnapshot(projectId);
+  const config = snapshot.config;
+  if (!config || !config.enabled) return block("PROJECT_CONFIG_MISSING_OR_DISABLED");
+  const record = [...snapshot.existingCases, ...(snapshot.testCases ?? [])].find((c) => c.id === caseId) ?? null;
+  if (!record) return block("CASE_NOT_IN_PROJECT");
+  if (!isPilotTestCase(record)) return block("CASE_NOT_PILOT_TEST");
+  if (!(config.pilotRecipientAllowlistUserIds ?? []).some((id) => id.toLowerCase() === recipientUserId)) return block("RECIPIENT_NOT_IN_ALLOWLIST");
+  const userId = (config.pilotRecipientAllowlistUserIds ?? []).find((id) => id.toLowerCase() === recipientUserId)!;
+  const recipient = evaluateRecipient(userId, config, snapshot.recipients);
+  if (recipient.status !== "PENDING" || !isPilotParticipantAddress(recipient.email)) return block("RECIPIENT_NOT_ELIGIBLE");
+  if (!snapshot.replyMailbox) return block("REPLY_MAILBOX_NOT_CONFIGURED");
+
+  const rows = (await store.listPendingRows(projectId)).filter(
+    (row) =>
+      row.caseId === caseId &&
+      row.recipientUserId.toLowerCase() === recipientUserId &&
+      row.notificationType === "ACTION_CONFIRMATION" &&
+      row.payloadSummary.replyConfirmation === true &&
+      row.idempotencyKey.startsWith(`${caseId}:REPLY_CONFIRMATION:`) &&
+      (row.attemptCount === 0 || isProvenGovernorBlockHistory(row.payloadSummary, row.attemptCount))
+  );
+  const found = { ...none, pending: rows.length };
+  if (rows.length === 0) return { ...found, status: "NOTHING_PENDING" };
+  if (options.dryRun) return { ...found, status: "DRY_RUN" };
+
+  const row = rows[0];
+  const timeZone = snapshot.settings?.timezone ?? DEFAULT_PROJECT_TIMEZONE;
+  await store.audit(projectId, [
+    { action: "RISK_ALERT_PILOT_SINGLE_RUN", entityType: "RISK_ALERT_CASE", entityId: caseId, detail: `Execução manual única do piloto: entrega de UMA confirmação de resposta por e-mail (${row.idempotencyKey}); ${rows.length} pendente(s). risk_alerts_enabled não alterado.` },
+  ]);
+  const ctx: SendContext = {
+    store,
+    provider: options.provider ?? getEmailProvider(),
+    projectId,
+    projectName: snapshot.projectName,
+    baseUrl: getAppBaseUrl(),
+    timeZone,
+    nowIso: (options.now ?? new Date()).toISOString(),
+    inlineLogo: loadAccLogoInlineImage(),
+    inlineLogoInverted: loadAccLogoInvertedInlineImage(),
+    caseIds: new Map([[caseId, caseId]]),
+    snapshot,
+    policyFor: (area, riskLevel) => resolveMatrixPolicy({ rules: snapshot.matrixRules, responsibles: snapshot.areaResponsibles, settings: snapshot.settings, area, riskLevel }),
+    deliveredKeys: new Set(),
+    readinessBlockers: [],
+    pilotSingleArmedKeys: new Set([row.idempotencyKey]),
+  };
+  const outcome = await sendPendingRow(row, ctx);
+  await auditStateReadDeferrals(ctx);
+  return { ...found, status: "EXECUTED", sent: outcome === "SENT" ? 1 : 0, failed: outcome === "FAILED" ? 1 : 0, skipped: outcome === "SKIPPED" ? 1 : 0 };
+}
