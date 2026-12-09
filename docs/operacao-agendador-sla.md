@@ -120,7 +120,7 @@ um único chamador agendado, o pg_cron. Sem a variável, tudo continua como hoje
 |---|---|---|
 | Não chamar de novo enquanto a chamada anterior não tiver resposta (até 5 min) | `acc_scheduler_call_route` (pg_cron) | sobreposição de ciclos disparados pelo agendador |
 | `inFlight` → HTTP 409 | `route.ts` de riscos e de SSMA | concorrência **na mesma instância** (não entre instâncias) |
-| Reivindicação atômica da outbox (`claimed_at`, lease de 10 min, UPDATE condicional por `status=PENDING`) | `supabase-store.claimOutbox`, migration 20261029100000 | dois ciclos enviando o mesmo e-mail |
+| Reivindicação atômica da outbox (`claimed_at`, UPDATE condicional por `status=PENDING`); sem desfecho após 10 min vira `FAILED`/`UNCERTAIN`, sem reenvio automático | `supabase-store.claimOutbox`, migration 20261029100000 | dois ciclos enviando o mesmo e-mail |
 | Chave de idempotência única por caso, nível e janela (`risk_alert_outbox.idempotency_key`) | `enqueue` (upsert) | o mesmo alerta enfileirado duas vezes |
 | `escalate_sla_action_system(p_expected_current_level, …)` (compare-and-set) | `applyEscalations` | escalonamento aplicado duas vezes |
 | Aviso SSMA único por ação, prazo e destinatário | `sweepFieldNotifications` (comentário do workflow) | aviso SSMA repetido |

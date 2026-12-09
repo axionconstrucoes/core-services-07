@@ -728,5 +728,477 @@ await check("SEM ARMAMENTO: o motor puro não é o portão — a autorização d
   assert(/authorizePilotSingleRequest/.test(route), "rota não chama a autorização");
 });
 
+// ---- ciclo completo: envio único -> resposta -> interpretação -> atualização do caso -> confirmação ----
+const { processAlertReplies } = await import("../apps/web/lib/risk-alerts/replies/process-alert-replies");
+const { runPilotSingleConfirmation } = await import("../apps/web/lib/risk-alerts/run-pilot-single-alert");
+
+async function cycle(body) {
+  const w = await seeded();
+  w.highCase.title = `[TESTE PILOTO] ${w.highCase.title}`;
+  const base = { caseId: w.highCase.id, recipientUserId: U.rey, store: w.store, provider: w.provider };
+  const sent = await runPilotSingleAlert({ ...base, now: new Date(T0) });
+  assert(sent.sent === 1, JSON.stringify(sent));
+  const original = w.rec.guarded.at(-1);
+  w.store.receiveInbound({ from: EMAIL[U.rey], to: [original.replyTo], messageId: "<resp-1@axion.test>", inReplyTo: null, references: [], replyTo: null, autoSubmitted: null, authenticationResults: "mx.google.com; dkim=pass header.i=@axion.com.br; dmarc=pass header.from=axion.com.br", subject: "Re: alerta" }, body, "2026-11-13T13:00:00.000Z");
+  const processed = await processAlertReplies(w.store, WEG, "2026-11-13T13:05:00.000Z", [ACC]);
+  w.rec.guarded.length = 0;
+  const confirmations = () => w.store.state.outbox.filter((o) => o.idempotencyKey.startsWith(`${w.highCase.id}:REPLY_CONFIRMATION:`));
+  const confirm = (extra = {}) => runPilotSingleConfirmation({ ...base, now: new Date("2026-11-13T13:10:00.000Z"), ...extra });
+  return { ...w, processed, confirmations, confirm };
+}
+
+for (const [name, body] of [["E1 EM ANDAMENTO", "EM ANDAMENTO: conclusão prevista para 20/11/2026 às 15h"], ["E2 RESOLVIDO", "RESOLVIDO: cronograma reenviado e conferido, evidência no e-mail de 13/11."]]) {
+  await check(`CICLO COMPLETO ${name}: resposta aplicada ao caso e UMA confirmação entregue só pelo estágio armado; repetição não reenvia`, () =>
+    withEnv({}, async () => {
+      const c = await cycle(body);
+      assert(c.processed.applied === 1, JSON.stringify(c.processed));
+      assert(c.confirmations().length === 1 && c.confirmations()[0].status === "PENDING", JSON.stringify(c.confirmations()));
+      await runRiskAlertCycle({ now: new Date("2026-11-13T13:06:00.000Z"), store: c.store, provider: c.provider, expert: { answer: async () => ({ answerText: "x", confidence: 0.5, requiresHumanReview: true }) }, dryRun: false });
+      assert(c.confirmations()[0].status === "PENDING" && c.rec.guarded.length === 0, "ciclo normal não pode enviar mensagem de caso de teste");
+      const dry = await c.confirm({ dryRun: true });
+      assert(dry.status === "DRY_RUN" && dry.pending === 1 && c.rec.guarded.length === 0, JSON.stringify(dry));
+      const done = await c.confirm();
+      assert(done.status === "EXECUTED" && done.sent === 1, JSON.stringify(done));
+      const g = c.rec.guarded[0];
+      assert(c.rec.guarded.length === 1 && direct(g, EMAIL[U.rey]), JSON.stringify(g));
+      assert(c.confirmations()[0].status === "SENT", c.confirmations()[0].status);
+      const again = await c.confirm();
+      assert(again.status === "NOTHING_PENDING" && c.rec.guarded.length === 1, JSON.stringify(again));
+    }));
+}
+
+await check("CONFIRMAÇÃO fail-closed: sem destinatário, fora da allowlist, caso real ou outro destinatário => nada sai", () =>
+  withEnv({}, async () => {
+    const c = await cycle("EM ANDAMENTO: conclusão prevista para 20/11/2026 às 15h");
+    assert((await c.confirm({ recipientUserId: null })).blockedReason === "RECIPIENT_SELECTION_REQUIRED");
+    assert((await c.confirm({ recipientUserId: U.ricardo })).blockedReason === "RECIPIENT_NOT_IN_ALLOWLIST");
+    assert((await c.confirm({ recipientUserId: U.jaime })).status === "NOTHING_PENDING");
+    c.highCase.title = "Caso real";
+    assert((await c.confirm()).blockedReason === "CASE_NOT_PILOT_TEST");
+    assert(c.rec.guarded.length === 0 && c.confirmations()[0].status === "PENDING");
+  }));
+
+await check("CONFIRMAÇÃO: autorização exige armamento e estágio válido (estágio desconhecido nunca envia o alerta)", () => {
+  const p = (q) => new URLSearchParams({ pilotSingleCase: "c", pilotSingleRecipient: "u", ...q });
+  const env = { [PILOT_SINGLE_CASE_ENV]: "c", [PILOT_SINGLE_RECIPIENT_ENV]: "u" };
+  assert(authorizePilotSingleRequest(p({ pilotSingleStage: "confirmation" }), env).stage === "confirmation");
+  assert(authorizePilotSingleRequest(p({}), env).stage === "alert");
+  assert(authorizePilotSingleRequest(p({ pilotSingleStage: "confirmacao" }), env).status === 400);
+  assert(authorizePilotSingleRequest(p({ pilotSingleStage: "confirmation" }), {}).status === 403);
+});
+
+// ---- concorrência da confirmação: mesmo registro, duas execuções => UMA chamada ao provedor ----
+/** Cenário com UMA confirmação pendente; `calls` conta as entradas em provider.send (antes de qualquer trava do transporte). */
+async function racing() {
+  const c = await cycle("EM ANDAMENTO: conclusão prevista para 20/11/2026 às 15h");
+  const calls = [];
+  const real = c.provider.send.bind(c.provider);
+  c.provider.send = async (input) => {
+    calls.push(input);
+    await new Promise((resolve) => setImmediate(resolve));
+    return real(input);
+  };
+  return { ...c, calls };
+}
+/** Barreira: nenhuma das N execuções prossegue antes de TODAS terem lido a linha pendente. */
+function barrier(store, n) {
+  const list = store.listPendingRows.bind(store);
+  const seen = [];
+  let open;
+  const all = new Promise((resolve) => (open = resolve));
+  store.listPendingRows = async (...args) => {
+    const rows = await list(...args);
+    seen.push(rows.filter((r) => r.idempotencyKey.includes(":REPLY_CONFIRMATION:")).length);
+    if (seen.length === n) open();
+    await all;
+    return rows;
+  };
+  return seen;
+}
+
+await check("CONFIRMAÇÃO CONCORRENTE: duas execuções leem a mesma linha pendente => provedor chamado exatamente UMA vez", () =>
+  withEnv({}, async () => {
+    const c = await racing();
+    const seen = barrier(c.store, 2);
+    const results = await Promise.all([c.confirm(), c.confirm()]);
+    assert(JSON.stringify(seen) === "[1,1]", `as duas execuções precisam ver a linha: ${JSON.stringify(seen)}`);
+    assert(c.calls.length === 1, `provedor chamado ${c.calls.length} vez(es)`);
+    assert(c.rec.guarded.length === 1, `${c.rec.guarded.length} mensagens`);
+    assert(results.map((r) => `${r.sent}/${r.skipped}`).sort().join(" ") === "0/1 1/0", JSON.stringify(results));
+    const [row] = c.confirmations();
+    assert(c.confirmations().length === 1 && row.status === "SENT" && row.attemptCount === 1, JSON.stringify(row));
+  }));
+
+await check("CONFIRMAÇÃO CONCORRENTE: segunda execução durante o envio em andamento não chama o provedor", () =>
+  withEnv({}, async () => {
+    const c = await racing();
+    const inner = c.provider.send;
+    let release;
+    let entered;
+    const inside = new Promise((resolve) => (entered = resolve));
+    const gate = new Promise((resolve) => (release = resolve));
+    c.provider.send = async (input) => {
+      entered();
+      await gate;
+      return inner(input);
+    };
+    const first = c.confirm();
+    await inside;
+    const second = await c.confirm();
+    release();
+    assert((await first).sent === 1 && second.status === "NOTHING_PENDING", JSON.stringify(second));
+    assert(c.calls.length === 1, `provedor chamado ${c.calls.length} vez(es)`);
+  }));
+
+await check("CONFIRMAÇÃO CONCORRENTE (controle): sem a reivindicação o mesmo cenário chama o provedor DUAS vezes", () =>
+  withEnv({}, async () => {
+    const c = await racing();
+    c.world.legacyNoClaim = true;
+    barrier(c.store, 2);
+    await Promise.all([c.confirm(), c.confirm()]);
+    assert(c.calls.length === 2, `o teste não é sensível à reivindicação: ${c.calls.length} chamada(s)`);
+  }));
+
+// ---- adiamento da confirmação pelo governador (GovernedEmailProvider REAL sobre o provedor simulado) ----
+/** Ledger append-only em memória; `failRecord` simula o banco do ledger indisponível na ADMISSÃO. */
+function memoryLedger() {
+  const log = [];
+  const net = () => {
+    const released = new Set(log.filter((e) => e.action === "ALERT_GOVERNOR_RELEASED").map((e) => e.entityId));
+    return log.filter((e) => e.action === "ALERT_GOVERNOR_ADMITTED" && !released.has(e.entityId));
+  };
+  return {
+    log,
+    failRecord: false,
+    async record(entry) {
+      if (this.failRecord && entry.action === "ALERT_GOVERNOR_ADMITTED") throw new Error("ledger fora");
+      log.push(entry);
+    },
+    async rankOfNetAdmission(_since, id) { return net().findIndex((e) => e.entityId === id) + 1; },
+    async hasNetAdmissionForKey(hash) { return net().some((e) => e.entityId.startsWith(hash)); },
+    async countNetAdmissions() { return net().length; },
+  };
+}
+const WINDOW_2 = { ACC_ALERT_KILL_SWITCH: "false", ACC_ALERT_ENABLED_PROJECTS: WEG, ACC_ALERT_ENABLED_SOURCES: "RISCO", ACC_ALERT_ENABLED_TYPES: "RISK_ACTION_CONFIRMATION", ACC_ALERT_MAX_PER_HOUR: "2", ACC_ALERT_MAX_PER_DAY: "2", ACC_ALERT_CRITICAL_RESERVE_PER_HOUR: "0", ACC_ALERT_CRITICAL_RESERVE_PER_DAY: "0" };
+
+async function governed() {
+  const { GovernedEmailProvider } = await import("../apps/web/lib/email/governed-email-provider");
+  const c = await racing();
+  const ledger = memoryLedger();
+  const via = (env) => c.confirm({ provider: new GovernedEmailProvider({ inner: c.provider, env: () => env, ledger: () => ledger }) });
+  const row = () => c.confirmations()[0];
+  const untouched = () => row().status === "PENDING" && row().attemptCount === 0 && !row().lastError && !row().providerMessageId && !row().sentAt;
+  return { ...c, ledger, via, row, untouched };
+}
+
+const DEFERRALS = [
+  ["KILL_SWITCH", { ...WINDOW_2, ACC_ALERT_KILL_SWITCH: "true" }],
+  ["SOURCE_NOT_ENABLED", { ...WINDOW_2, ACC_ALERT_ENABLED_SOURCES: "SISTEMA,SLA,ACOES,AUTORIZACAO,SSMA,EMAIL", ACC_ALERT_ENABLED_TYPES: undefined }],
+  ["TYPE_NOT_ENABLED", { ...WINDOW_2, ACC_ALERT_ENABLED_TYPES: "RISK_PILOT_SINGLE" }],
+  ["HOURLY_LIMIT", { ...WINDOW_2, ACC_ALERT_MAX_PER_HOUR: "0" }],
+  ["INVALID_CONFIG", { ...WINDOW_2, ACC_ALERT_KILL_SWITCH: "sim" }],
+];
+for (const [reason, env] of DEFERRALS) {
+  await check(`CONFIRMAÇÃO ADIADA (${reason}): provedor não é chamado, linha intacta e auditada; liberada depois, sai UMA vez`, () =>
+    withEnv({}, async () => {
+      const g = await governed();
+      const idBefore = g.row().id;
+      const deferred = await g.via(env);
+      assert(deferred.sent === 0 && deferred.failed === 0 && deferred.skipped === 1, JSON.stringify(deferred));
+      assert(g.calls.length === 0 && g.untouched(), JSON.stringify(g.row()));
+      assert(g.ledger.log.some((e) => e.action === "ALERT_GOVERNOR_DEFERRED" && e.detail.reason === reason), JSON.stringify(g.ledger.log));
+      const sent = await g.via(WINDOW_2);
+      assert(sent.sent === 1 && g.calls.length === 1 && g.row().id === idBefore && g.row().status === "SENT" && g.row().attemptCount === 1, JSON.stringify(sent));
+      assert((await g.via(WINDOW_2)).status === "NOTHING_PENDING" && g.calls.length === 1, "reenvio");
+    }));
+}
+
+// ---- R8: bloqueio do governador DEPOIS da reivindicação (confirmação e alerta) ----
+/**
+ * Um cenário por fluxo: `run(env)` executa o estágio com o GovernedEmailProvider REAL; `calls` conta entradas no provedor simulado.
+ * O portão de capacidade passa (configuração válida) e a ADMISSÃO é que bloqueia, já com a linha reivindicada.
+ */
+const WINDOW_1 = { ...WINDOW_2, ACC_ALERT_ENABLED_TYPES: "RISK_PILOT_SINGLE" };
+async function postClaim(flow) {
+  const { GovernedEmailProvider } = await import("../apps/web/lib/email/governed-email-provider");
+  const base = flow === "CONFIRMAÇÃO" ? await racing() : await seeded();
+  const calls = flow === "CONFIRMAÇÃO" ? base.calls : [];
+  if (flow === "ALERTA") {
+    const real = base.provider.send.bind(base.provider);
+    base.provider.send = async (input) => {
+      calls.push(input);
+      await new Promise((resolve) => setImmediate(resolve));
+      return real(input);
+    };
+  }
+  const ledger = memoryLedger();
+  const env = flow === "CONFIRMAÇÃO" ? WINDOW_2 : WINDOW_1;
+  const gov = (inner = base.provider, override = env) => new GovernedEmailProvider({ inner, env: () => override, ledger: () => ledger });
+  const run = (provider = gov()) =>
+    flow === "CONFIRMAÇÃO" ? base.confirm({ provider }) : runPilotSingleAlert({ caseId: base.highCase.id, recipientUserId: U.rey, now: new Date(T0), store: base.store, provider });
+  const marker = flow === "CONFIRMAÇÃO" ? ":REPLY_CONFIRMATION:" : ":PILOT_SINGLE:";
+  const rows = () => base.store.state.outbox.filter((o) => o.idempotencyKey.includes(marker));
+  return { ...base, calls, ledger, gov, run, rows, row: () => rows()[0] };
+}
+const admissionDown = (ledger) => (ledger.failRecord = true);
+/** Admissão GRAVADA e a consulta seguinte falha: sem devolver a admissão, a retentativa viraria DUPLICATE. */
+const rankDown = (ledger) => {
+  const real = ledger.rankOfNetAdmission;
+  ledger.rankOfNetAdmission = async () => {
+    ledger.rankOfNetAdmission = real;
+    throw new Error("consulta do ledger fora");
+  };
+};
+
+for (const flow of ["CONFIRMAÇÃO", "ALERTA"]) {
+  for (const [cause, inject] of [["gravação da admissão falha", admissionDown], ["admissão gravada, consulta falha", rankDown]]) {
+    await check(`R8 ${flow} (${cause}): 0 chamadas no bloqueio; 8 execuções simultâneas após liberar => 1 chamada na MESMA linha; reexecuções => 0 adicionais`, () =>
+      withEnv({}, async () => {
+        const g = await postClaim(flow);
+        inject(g.ledger);
+        const blocked = await g.run();
+        assert(blocked.failed === 1 && blocked.sent === 0 && g.calls.length === 0, JSON.stringify(blocked));
+        const id = g.row().id;
+        assert(g.row().status === "PENDING" && g.row().attemptCount === 1, JSON.stringify(g.row()));
+        assert(JSON.stringify(g.row().payloadSummary.governorBlocks.map((b) => [b.attempt, b.reason])) === '[[1,"LEDGER_UNAVAILABLE"]]', JSON.stringify(g.row().payloadSummary));
+        g.ledger.failRecord = false;
+        const shared = g.gov();
+        const results = await Promise.all(Array.from({ length: 8 }, () => g.run(shared)));
+        assert(g.calls.length === 1, `provedor chamado ${g.calls.length} vez(es): ${JSON.stringify(results.map((r) => [r.status, r.sent, r.failed]))}`);
+        assert(g.rows().length === 1 && g.row().id === id && g.row().status === "SENT" && g.row().attemptCount === 2, JSON.stringify(g.rows()));
+        for (let i = 0; i < 3; i++) await g.run();
+        await Promise.all(Array.from({ length: 4 }, () => g.run()));
+        assert(g.calls.length === 1, `reexecução chamou o provedor: ${g.calls.length}`);
+      }));
+  }
+
+  await check(`R8 ${flow}: entrega INCERTA seguida de bloqueio do governador continua bloqueada (prova precisa cobrir todas as tentativas)`, () =>
+    withEnv({}, async () => {
+      const g = await postClaim(flow);
+      admissionDown(g.ledger);
+      await g.run();
+      g.ledger.failRecord = false;
+      // Só a 2ª tentativa tem prova: a 1ª ficou sem registro (ex.: processo morreu com a linha reivindicada; pode ter saído).
+      const proof = (attempt) => ({ attempt, reason: "KILL_SWITCH", at: T0 });
+      g.row().attemptCount = 2;
+      g.row().payloadSummary = { ...g.row().payloadSummary, governorBlocks: [proof(2)] };
+      await g.run();
+      assert(g.calls.length === 0 && g.row().status === "PENDING" && g.row().attemptCount === 2, JSON.stringify(g.row()));
+      // Controle: com a prova das DUAS tentativas a mesma linha sai (o bloqueio acima vinha da tentativa sem prova).
+      g.row().payloadSummary = { ...g.row().payloadSummary, governorBlocks: [proof(1), proof(2)] };
+      await g.run();
+      assert(g.calls.length === 1 && g.row().status === "SENT", `controle: ${g.calls.length} ${JSON.stringify(g.row())}`);
+    }));
+
+  await check(`R8 ${flow}: timeout classificado pelo classificador REAL do Gmail => FAILED/UNCERTAIN e nenhuma nova chamada`, () =>
+    withEnv({}, async () => {
+      const g = await postClaim(flow);
+      let calls = 0;
+      // Transporte simulado: o erro de socket passa por classifyGmailSendError/formatGmailSendDiagnostic como no GmailEmailProvider.
+      const timeout = {
+        send: async () => {
+          calls += 1;
+          const diagnostic = classifyGmailSendError(Object.assign(new Error("socket timeout"), { code: "ETIMEDOUT" }));
+          throw new EmailSendError(`GmailEmailProvider: falha ao enviar via Gmail API. ${formatGmailSendDiagnostic(diagnostic)}`, { ...diagnostic });
+        },
+      };
+      await g.run(g.gov(timeout));
+      assert(calls === 1 && g.row().status === "FAILED" && g.row().failureClass === "UNCERTAIN" && !g.row().payloadSummary.governorBlocks, JSON.stringify(g.row()));
+      await g.run(g.gov(timeout));
+      await g.run();
+      await Promise.all([g.run(), g.run()]);
+      assert(calls === 1 && g.calls.length === 0 && g.row().status === "FAILED", `reenviou incerto: ${calls}/${g.calls.length}`);
+    }));
+
+  await check(`R8 ${flow}: bloqueios repetidos esgotam em 3 tentativas (FAILED) e não voltam`, () =>
+    withEnv({}, async () => {
+      const g = await postClaim(flow);
+      admissionDown(g.ledger);
+      for (let i = 0; i < 4; i++) await g.run();
+      assert(g.row().status === "FAILED" && g.row().attemptCount === 3 && g.calls.length === 0, JSON.stringify(g.row()));
+      g.ledger.failRecord = false;
+      await g.run();
+      assert(g.calls.length === 0, "retomou linha esgotada");
+    }));
+}
+
+// ---- admissão órfã: ADMITTED gravado, decisão falha e RELEASED também falha ----
+/** `release` mantém RELEASED indisponível; a consulta falha uma única vez (a que torna a admissão órfã). */
+function breakRelease(ledger) {
+  const record = ledger.record;
+  rankDown(ledger);
+  ledger.record = async function (entry) {
+    if (entry.action === "ALERT_GOVERNOR_RELEASED") throw new Error("RELEASED indisponível");
+    return record.call(this, entry);
+  };
+  return () => (ledger.record = record);
+}
+const admissions = (ledger, action) => ledger.log.filter((e) => e.action === `ALERT_GOVERNOR_${action}`);
+
+for (const flow of ["CONFIRMAÇÃO", "ALERTA"]) {
+  // Limite folgado (DUPLICATE) e o da janela proposta (a órfã consome a cota no portão de capacidade).
+  for (const limit of ["10", flow === "ALERTA" ? "1" : "2"]) {
+    const env = { ...(flow === "CONFIRMAÇÃO" ? WINDOW_2 : WINDOW_1), ACC_ALERT_MAX_PER_HOUR: limit, ACC_ALERT_MAX_PER_DAY: limit };
+    await check(`ÓRFÃ ${flow} (limite ${limit}): vínculo na linha; RELEASED fora => 0 chamadas e nenhuma tentativa gasta; recuperado => 1 chamada concorrente; reexecuções => 0`, () =>
+      withEnv({}, async () => {
+        const g = await postClaim(flow);
+        const gov = () => g.gov(g.provider, env);
+        const restore = breakRelease(g.ledger);
+        await g.run(gov());
+        const [orphan] = admissions(g.ledger, "ADMITTED");
+        assert(g.calls.length === 0 && g.row().payloadSummary.governorBlocks[0].admissionId === orphan.entityId, JSON.stringify(g.row().payloadSummary));
+        for (let i = 0; i < 3; i++) await g.run(gov());
+        await Promise.all([g.run(gov()), g.run(gov())]);
+        assert(g.calls.length === 0 && g.row().status === "PENDING" && g.row().attemptCount === 1 && admissions(g.ledger, "ADMITTED").length === 1, JSON.stringify(g.row()));
+        assert(g.store.state.audit.some((a) => a.action === "RISK_ALERT_ORPHAN_ADMISSION_BLOCKED" && a.detail.includes(orphan.entityId) && a.detail.includes(g.row().idempotencyKey)), "sem diagnóstico");
+        assert(!g.store.state.audit.some((a) => a.action === "RISK_ALERT_STATE_READ_DEFERRED"), "RELEASED não é falha de leitura");
+        restore();
+        const shared = gov();
+        await Promise.all(Array.from({ length: 8 }, () => g.run(shared)));
+        assert(g.calls.length === 1 && g.row().status === "SENT" && g.row().attemptCount === 2, `${g.calls.length} ${JSON.stringify(g.row())}`);
+        for (let i = 0; i < 3; i++) await g.run(gov());
+        await Promise.all(Array.from({ length: 4 }, () => g.run(gov())));
+        assert(g.calls.length === 1, `reexecução chamou o provedor: ${g.calls.length}`);
+        assert(admissions(g.ledger, "RELEASED").every((e) => e.entityId === orphan.entityId), "liberou outra admissão");
+      }));
+  }
+
+  await check(`ÓRFÃ ${flow}: outra admissão válida da MESMA chave continua protegida (só a da linha é liberada)`, () =>
+    withEnv({}, async () => {
+      const g = await postClaim(flow);
+      const env = { ...(flow === "CONFIRMAÇÃO" ? WINDOW_2 : WINDOW_1), ACC_ALERT_MAX_PER_HOUR: "10", ACC_ALERT_MAX_PER_DAY: "10" };
+      const restore = breakRelease(g.ledger);
+      await g.run(g.gov(g.provider, env));
+      restore();
+      const [orphan] = admissions(g.ledger, "ADMITTED");
+      const other = `${orphan.entityId.split(".")[0]}.outra-admissao`;
+      await g.ledger.record({ ...orphan, entityId: other });
+      await Promise.all(Array.from({ length: 4 }, () => g.run(g.gov(g.provider, env))));
+      await g.run(g.gov(g.provider, env));
+      assert(g.calls.length === 0 && g.row().status === "PENDING", `${g.calls.length} ${JSON.stringify(g.row())}`);
+      const released = new Set(admissions(g.ledger, "RELEASED").map((e) => e.entityId));
+      assert(released.has(orphan.entityId) && !released.has(other), JSON.stringify([...released]));
+    }));
+
+  await check(`ÓRFÃ ${flow}: linha sem o vínculo, ou com vínculo de outra chave, não libera nada e não envia`, () =>
+    withEnv({}, async () => {
+      for (const forged of [undefined, "0123456789abcdef0123456789abcdef.de-outra-chave"]) {
+        const g = await postClaim(flow);
+        const restore = breakRelease(g.ledger);
+        await g.run();
+        restore();
+        const [block] = g.row().payloadSummary.governorBlocks;
+        g.row().payloadSummary = { ...g.row().payloadSummary, governorBlocks: [{ ...block, admissionId: forged }] };
+        for (let i = 0; i < 3; i++) await g.run();
+        assert(g.calls.length === 0 && admissions(g.ledger, "RELEASED").length === 0 && g.row().status === "PENDING", `${forged} ${g.calls.length} ${JSON.stringify(g.row())}`);
+      }
+    }));
+}
+
+// ---- REV6: orçamento do lote x consulta de estado; auditoria consolidada de falha de leitura ----
+const LOT_ENV = { ACC_ALERT_KILL_SWITCH: "false", ACC_ALERT_ENABLED_PROJECTS: WEG, ACC_ALERT_ENABLED_SOURCES: "RISCO" };
+/** Ciclo NORMAL com N casos ALTOS (1 linha elegível por caso), governador real e provedor simulado. */
+async function lot(cases) {
+  const { GovernedEmailProvider } = await import("../apps/web/lib/email/governed-email-provider");
+  const w = makeWorld();
+  w.world.config.riskAlertsEnabled = true;
+  w.world.config.pilotRecipientAllowlistUserIds = [U.rey, U.jaime, U.carlos];
+  w.world.areaResponsibles[0].responsibleDirectUserId = U.jaime;
+  const base = w.world.sourceCases[0];
+  w.world.sourceCases = Array.from({ length: cases }, (_, i) => ({ ...base, sourceId: `lot-${i}`, fingerprint: `fp-${i}`, reference: `LOT-${i}` }));
+  const calls = [];
+  const state = { queries: 0, unreadable: () => false, timeoutKey: null };
+  const read = w.store.loadOutboxRetryInfo.bind(w.store);
+  w.store.loadOutboxRetryInfo = async (projectId, keys) => {
+    state.queries += 1;
+    if (state.unreadable(keys[0], state.queries)) throw new Error("leitura indisponível");
+    return read(projectId, keys);
+  };
+  const send = w.provider.send.bind(w.provider);
+  const inner = {
+    send: async (input) => {
+      calls.push(input.governance.dedupKey);
+      if (input.governance.dedupKey !== state.timeoutKey) return send(input);
+      const diagnostic = classifyGmailSendError({ code: "ETIMEDOUT" });
+      throw new EmailSendError(`falha Gmail ${formatGmailSendDiagnostic(diagnostic)}`, { ...diagnostic });
+    },
+  };
+  let minute = 0;
+  const run = () => {
+    const now = new Date(Date.parse(T0) + minute++ * 60000);
+    w.store.setClock(now.toISOString());
+    return runRiskAlertCycle({ now, store: w.store, provider: new GovernedEmailProvider({ inner, env: () => LOT_ENV }), expert: { answer: async () => ({ answerText: "x", confidence: 0.5, requiresHumanReview: true }) }, dryRun: false });
+  };
+  const rows = () => w.store.state.outbox.filter((o) => o.status !== "SUPPRESSED");
+  const audits = (action) => w.store.state.audit.filter((a) => a.action === action);
+  return { ...w, calls, state, run, rows, audits };
+}
+const untouchedRow = (r) => r.status === "PENDING" && r.attemptCount === 0 && !r.lastError;
+const once = (calls) => new Set(calls).size === calls.length;
+
+await check("REV6: 25 elegíveis e lote 5 => 5 consultas, 5 envios, 20 PENDING sem tentativa; ciclos seguintes completam sem repetir", () =>
+  withEnv({ ACC_ALERT_BATCH_SIZE: "5" }, async () => {
+    const w = await lot(25);
+    await w.run();
+    assert(w.rows().length === 25 && w.state.queries === 5 && w.calls.length === 5, `linhas=${w.rows().length} consultas=${w.state.queries} envios=${w.calls.length}`);
+    assert(w.rows().filter(untouchedRow).length === 20, "pendentes intactas");
+    for (let i = 0; i < 6; i++) await w.run();
+    assert(w.calls.length === 25 && once(w.calls) && w.state.queries === 25 && w.rows().every((r) => r.status === "SENT" && r.attemptCount === 1), `envios=${w.calls.length} consultas=${w.state.queries}`);
+  }));
+
+await check("REV6: linha adiada antes de outra elegível não consome o lote (lote 1: a seguinte envia no mesmo ciclo)", () =>
+  withEnv({ ACC_ALERT_BATCH_SIZE: "1" }, async () => {
+    const w = await lot(3);
+    w.state.unreadable = (_key, n) => n === 1;
+    await w.run();
+    assert(w.calls.length === 1 && w.state.queries === 2, `consultas=${w.state.queries} envios=${w.calls.length}`);
+    assert(w.rows().filter(untouchedRow).length === 2 && w.rows().filter((r) => r.status === "SENT").length === 1);
+    assert(w.audits("RISK_ALERT_STATE_READ_DEFERRED").length === 1 && /: 1 linha/.test(w.audits("RISK_ALERT_STATE_READ_DEFERRED")[0].detail));
+  }));
+
+await check("REV6: leitura fora => UM registro por ciclo com a quantidade, 0 envios; recuperada => mesmas linhas saem uma vez", () =>
+  withEnv({ ACC_ALERT_BATCH_SIZE: "5" }, async () => {
+    const w = await lot(8);
+    w.state.unreadable = () => true;
+    await w.run();
+    await w.run();
+    const audits = w.audits("RISK_ALERT_STATE_READ_DEFERRED");
+    assert(w.calls.length === 0 && w.rows().every(untouchedRow), `envios=${w.calls.length}`);
+    assert(audits.length === 2 && audits.every((a) => /: 8 linha/.test(a.detail)), JSON.stringify(audits));
+    assert(w.audits("RISK_ALERT_ORPHAN_ADMISSION_BLOCKED").length === 0, "falha de leitura não é admissão órfã");
+    const ids = w.rows().map((r) => r.id).join();
+    w.state.unreadable = () => false;
+    for (let i = 0; i < 3; i++) await w.run();
+    assert(w.calls.length === 8 && once(w.calls) && w.rows().map((r) => r.id).join() === ids && w.rows().every((r) => r.status === "SENT"), `envios=${w.calls.length}`);
+    assert(w.audits("RISK_ALERT_STATE_READ_DEFERRED").length === 2, "registro sem falha");
+  }));
+
+await check("REV6: FAILED/UNCERTAIN segue bloqueada com lote e leitura alternando", () =>
+  withEnv({ ACC_ALERT_BATCH_SIZE: "5" }, async () => {
+    const w = await lot(2);
+    w.state.unreadable = () => true;
+    await w.run();
+    const target = w.rows()[0];
+    w.state.timeoutKey = target.idempotencyKey;
+    w.state.unreadable = () => false;
+    await w.run();
+    assert(target.status === "FAILED" && target.failureClass === "UNCERTAIN", JSON.stringify(target));
+    w.state.timeoutKey = null;
+    for (const down of [false, true, false]) {
+      w.state.unreadable = () => down;
+      await w.run();
+    }
+    assert(w.calls.length === 2 && once(w.calls) && target.status === "FAILED" && target.attemptCount === 1, `envios=${w.calls.length}`);
+  }));
+
+await check("R8 regra pura: só é prova quando TODAS as tentativas têm bloqueio pré-provedor; DUPLICATE nunca conta", async () => {
+  const { isProvenGovernorBlockHistory: ok, withGovernorBlock: add } = await import("../apps/web/lib/email/outbound-delivery");
+  const one = add({ a: 1 }, 1, "KILL_SWITCH", T0);
+  assert(ok(one, 1) && one.a === 1);
+  assert(!ok(one, 0) && !ok(one, 2) && !ok({}, 1) && !ok(undefined, 1) && !ok({ governorBlocks: "x" }, 1));
+  assert(ok(add(one, 2, "HOURLY_LIMIT", T0), 2));
+  assert(!ok(add({}, 1, "DUPLICATE", T0), 1) && !ok({ governorBlocks: [{ attempt: 1, reason: "DUPLICATE" }] }, 1));
+});
+
 console.log(`\n${passed} OK, ${failed} falha(s)`);
 process.exit(failed ? 1 : 0);

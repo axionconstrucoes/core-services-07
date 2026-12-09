@@ -957,6 +957,14 @@ function fakeSupabase(tables) {
           predicates.push((r) => r[k] !== v);
           return api;
         },
+        is(k) {
+          predicates.push((r) => r[k] === null || r[k] === undefined);
+          return api;
+        },
+        lt(k, v) {
+          predicates.push((r) => r[k] !== null && r[k] !== undefined && r[k] < v);
+          return api;
+        },
         or(expr) {
           // "col.is.null,col.lt.<valor>" (formato supabase-js)
           const alts = expr.split(",").map((part) => {
@@ -991,20 +999,21 @@ await check("H1 claimOutbox REAL: três ciclos disputando a mesma linha → exat
   tables.risk_alert_outbox[0].status = "SENT";
   assert((await store.claimOutbox("o1", T0)) === false, "linha SENT não pode ser reivindicada");
 });
-await check("H1b claimOutbox REAL [LEASE]: reivindicação SEQUENCIAL (B depois de A, antes de A terminar) é recusada; após falha ou após o lease expirar é concedida", async () => {
-  const tables = { risk_alert_outbox: [{ id: "o1", status: "PENDING", attempt_count: 0, claimed_at: null }] };
+await check("H1b claimOutbox REAL [LEASE]: reivindicação SEQUENCIAL é recusada; expirada SEM desfecho vira FAILED/UNCERTAIN (nunca reenvia); falha registrada libera a retentativa", async () => {
+  const tables = { risk_alert_outbox: [{ id: "o1", status: "PENDING", attempt_count: 0, claimed_at: null }, { id: "o1b", status: "PENDING", attempt_count: 0, claimed_at: null }] };
+  const [abandoned, retried] = tables.risk_alert_outbox;
   const store = createSupabaseRiskAlertStore(fakeSupabase(tables));
   assert((await store.claimOutbox("o1", T0)) === true, "A reivindica");
   assert((await store.claimOutbox("o1", plusMin(T0, 1))) === false, "B chega depois, dentro do lease: recusado");
-  assert((await store.claimOutbox("o1", plusMin(T0, 9))) === false, "ainda dentro do lease de 10 min");
-  assert(tables.risk_alert_outbox[0].attempt_count === 1, "recusas não contam tentativa");
-  assert((await store.claimOutbox("o1", plusMin(T0, 11))) === true, "lease expirado (ciclo anterior morreu): reivindicável");
-  assert(tables.risk_alert_outbox[0].attempt_count === 2);
-  await store.markFailed("o1", "erro", { attemptAlreadyClaimed: true });
-  assert(tables.risk_alert_outbox[0].claimed_at === null && tables.risk_alert_outbox[0].status === "PENDING", "falha libera o lease");
-  assert((await store.claimOutbox("o1", plusMin(T0, 12))) === true, "retentativa logo após a falha");
-  await store.markSent("o1", { recipientEmail: CRM, provider: "FAKE", providerMessageId: "p", emailId: null, sentAt: T0, messageIdHeader: "<m>", conversationId: null });
-  assert(tables.risk_alert_outbox[0].claimed_at === null && tables.risk_alert_outbox[0].status === "SENT");
+  assert((await store.claimOutbox("o1", plusMin(T0, 9))) === false && abandoned.status === "PENDING", "ainda dentro do lease de 10 min");
+  assert((await store.claimOutbox("o1", plusMin(T0, 11))) === false, "lease expirado sem desfecho: não reenvia");
+  assert(abandoned.status === "FAILED" && abandoned.failure_class === "UNCERTAIN" && abandoned.attempt_count === 1, JSON.stringify(abandoned));
+  assert((await store.claimOutbox("o1b", T0)) === true);
+  await store.markFailed("o1b", "erro", { attemptAlreadyClaimed: true });
+  assert(retried.claimed_at === null && retried.status === "PENDING", "falha registrada libera o lease");
+  assert((await store.claimOutbox("o1b", plusMin(T0, 12))) === true, "retentativa logo após a falha");
+  await store.markSent("o1b", { recipientEmail: CRM, provider: "FAKE", providerMessageId: "p", emailId: null, sentAt: T0, messageIdHeader: "<m>", conversationId: null });
+  assert(retried.claimed_at === null && retried.status === "SENT");
 });
 await check("H2 claimOutbox/markFailed REAIS: contam 3 tentativas no total e viram FAILED na terceira (sem contar em dobro)", async () => {
   const tables = { risk_alert_outbox: [{ id: "o2", status: "PENDING", attempt_count: 0, claimed_at: null }] };
@@ -1036,20 +1045,20 @@ await check("H3 loadCorrelationIndex REAL [#1]: resposta RECEBIDA pendente fora 
   assert(index.seenMessageIds.has("<out-1@x>") && index.seenMessageIds.has("<in-tratada@x>") && index.seenMessageIds.has("<in-ignorada@x>"));
   assert(index.byMessageId.get("<in-pendente@x>") === "c1" && index.byReplyTokenHash.get("h1") === "c1" && index.byReplyTokenHash.get("h2") === "c1" && index.byVisibleCode.get("ABCD1234") === "c1");
 });
-await check("H4 a regra do UPDATE condicional (lease) em SQL real (PGlite): 1º vence; concorrentes, mesmo tardios, recusados; livre após falha ou expiração", async () => {
+await check("H4 a regra do UPDATE condicional (lease) em SQL real (PGlite): 1º vence; concorrentes, mesmo tardios, recusados; livre só após o desfecho (expirar não libera)", async () => {
   const { PGlite } = await import("@electric-sql/pglite");
   const db = new PGlite();
   await db.exec("create table o (id text primary key, status text not null, attempt_count int not null, claimed_at timestamptz); insert into o values ('x','PENDING',0,null);");
-  const claim = (observed, now, leaseMs = 600000) =>
-    db.query("update o set attempt_count = $1, claimed_at = $3::timestamptz where id = 'x' and status = 'PENDING' and attempt_count = $2 and (claimed_at is null or claimed_at < ($3::timestamptz - ($4 || ' milliseconds')::interval)) returning id", [observed + 1, observed, now, String(leaseMs)]);
+  const claim = (observed, now) =>
+    db.query("update o set attempt_count = $1, claimed_at = $3::timestamptz where id = 'x' and status = 'PENDING' and attempt_count = $2 and claimed_at is null returning id", [observed + 1, observed, now]);
   const r1 = await claim(0, T0);
   const r2 = await claim(0, T0); // concorrente que leu o mesmo contador
   const r3 = await claim(1, plusMin(T0, 1)); // chegou depois, leu o contador já incrementado
   assert(r1.rows.length === 1 && r2.rows.length === 0 && r3.rows.length === 0, `${r1.rows.length}/${r2.rows.length}/${r3.rows.length}`);
-  const r4 = await claim(1, plusMin(T0, 11)); // lease expirado
-  assert(r4.rows.length === 1);
-  await db.query("update o set claimed_at = null where id = 'x'"); // falha/sucesso liberam o lease
-  assert((await claim(2, plusMin(T0, 12))).rows.length === 1);
+  const r4 = await claim(1, plusMin(T0, 11)); // prazo expirado sem desfecho: não reenvia
+  assert(r4.rows.length === 0);
+  await db.query("update o set claimed_at = null where id = 'x'"); // falha/sucesso liberam a reivindicação
+  assert((await claim(1, plusMin(T0, 12))).rows.length === 1);
   await db.close();
 });
 

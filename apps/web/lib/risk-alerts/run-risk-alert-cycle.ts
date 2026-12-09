@@ -19,10 +19,10 @@ import { getAppBaseUrl } from "@/lib/app-base-url";
 import { appendAccEmailSignature } from "@/lib/email/branding/acc-email-signature";
 import { loadAccLogoInlineImage, loadAccLogoInvertedInlineImage } from "@/lib/email/branding/load-acc-logo-inline-image";
 import { EmailSendError, type EmailProvider } from "@/lib/email/email-provider";
-import { FAILURE_CLASS_NOTES, classifySendFailure } from "@/lib/email/outbound-delivery";
+import { FAILURE_CLASS_NOTES, classifySendFailure, isProvenGovernorBlockHistory, orphanAdmissionIds } from "@/lib/email/outbound-delivery";
 import { FakeEmailProvider } from "@/lib/email/fake-email-provider";
 import { parseGovernorConfig, riskAlertGovernanceType, type AlertGovernanceContext } from "@/lib/email/alert-send-governor";
-import { checkAlertCapacity } from "@/lib/email/governed-email-provider";
+import { AlertSendBlockedError, checkAlertCapacity, releaseOrphanAdmission } from "@/lib/email/governed-email-provider";
 import { getEmailProvider } from "@/lib/email/get-email-provider";
 import { resolveEmailProviderName } from "@/lib/email/gmail-auth";
 import { issueEmailAlertActionButtons } from "@/lib/email-actions/issue-tokens";
@@ -475,22 +475,26 @@ export async function runRiskAlertCycle(options: RunRiskAlertCycleOptions = {}):
     const sentKeys = new Set<string>();
     // Prioridade: alertas CRÍTICOS primeiro (ordem estável entre os demais), para que a cota do período os alcance antes.
     const byPriority = <T,>(level: (x: T) => string | undefined) => (a: T, b: T) => Number(level(b) === "CRITICAL") - Number(level(a) === "CRITICAL");
-    for (const item of [...persisted].sort(byPriority((x) => x.entry.riskLevel))) {
-      if (item.entry.recipient.status !== "PENDING") continue;
-      sentKeys.add(item.entry.idempotencyKey);
-      const outcome = await sendPlanned(item.id, item.caseId, item.entry, ctx);
-      if (outcome === "SENT") projectResult.sent += 1;
-      else if (outcome === "FAILED") projectResult.failed += 1;
-      else projectResult.skipped += 1;
-    }
+    try {
+      for (const item of [...persisted].sort(byPriority((x) => x.entry.riskLevel))) {
+        if (item.entry.recipient.status !== "PENDING") continue;
+        sentKeys.add(item.entry.idempotencyKey);
+        const outcome = await sendPlanned(item.id, item.caseId, item.entry, ctx);
+        if (outcome === "SENT") projectResult.sent += 1;
+        else if (outcome === "FAILED") projectResult.failed += 1;
+        else projectResult.skipped += 1;
+      }
 
-    // ---- envio: pendentes de outras origens (manual, ação humana, Expert, retry) ----
-    for (const row of [...(await store.listPendingRows(projectId))].sort(byPriority((x) => x.riskLevel))) {
-      if (sentKeys.has(row.idempotencyKey)) continue;
-      const outcome = await sendPendingRow(row, ctx);
-      if (outcome === "SENT") projectResult.sent += 1;
-      else if (outcome === "FAILED") projectResult.failed += 1;
-      else projectResult.skipped += 1;
+      // ---- envio: pendentes de outras origens (manual, ação humana, Expert, retry) ----
+      for (const row of [...(await store.listPendingRows(projectId))].sort(byPriority((x) => x.riskLevel))) {
+        if (sentKeys.has(row.idempotencyKey)) continue;
+        const outcome = await sendPendingRow(row, ctx);
+        if (outcome === "SENT") projectResult.sent += 1;
+        else if (outcome === "FAILED") projectResult.failed += 1;
+        else projectResult.skipped += 1;
+      }
+    } finally {
+      await auditStateReadDeferrals(ctx);
     }
     projectResult.pilotTestCaseBlocked = ctx.testCaseBlocked ?? 0;
 
@@ -531,6 +535,8 @@ export interface SendContext {
    * nem alterada (continua PENDING para a próxima execução, sem gastar tentativa). Ausente => sem limite (comportamento anterior).
    */
   sendBudget?: { remaining: number };
+  /** Chaves adiadas nesta execução porque o estado da linha não pôde ser lido (auditStateReadDeferrals). */
+  stateReadDeferred?: Set<string>;
 }
 
 /** Orçamento de envios da execução a partir de ACC_ALERT_BATCH_SIZE (configuração inválida => sem orçamento aqui; o governador do provedor já bloqueia tudo). */
@@ -610,6 +616,41 @@ function logosOf(ctx: SendContext): { maroon: boolean; inverted: boolean } {
   return { maroon: ctx.inlineLogo !== null, inverted: (ctx.inlineLogoInverted ?? null) !== null };
 }
 
+/**
+ * Devolve SOMENTE as admissões que os próprios bloqueios desta linha registraram, e só quando todas as tentativas gastas têm prova de
+ * que nada chegou ao provedor. false = não reivindicar. Falha de LEITURA é acumulada e auditada uma vez por ciclo
+ * (auditStateReadDeferrals); falha ao gravar RELEASED é auditada na hora, com a admissão afetada.
+ */
+async function recoverOrphanAdmissions(ctx: SendContext, caseId: string | null, idempotencyKey: string): Promise<boolean> {
+  if (!ctx.store.loadOutboxRetryInfo) return true;
+  let failed: string[];
+  try {
+    const [row] = await ctx.store.loadOutboxRetryInfo(ctx.projectId, [idempotencyKey]);
+    if (!row || row.status !== "PENDING" || !isProvenGovernorBlockHistory(row.payloadSummary, row.attemptCount)) return true;
+    failed = [];
+    for (const admissionId of orphanAdmissionIds(row.payloadSummary)) {
+      if (!(await releaseOrphanAdmission(ctx.provider, { projectId: ctx.projectId, dedupKey: idempotencyKey, admissionId }))) failed.push(admissionId);
+    }
+  } catch {
+    (ctx.stateReadDeferred ??= new Set()).add(idempotencyKey);
+    return false;
+  }
+  if (failed.length === 0) return true;
+  const detail = `Retomada bloqueada (admissão órfã): RELEASED não gravado para a(s) admissão(ões) ${failed.join(", ")}. Linha mantida na fila, sem reivindicação nem tentativa gasta. Chave ${idempotencyKey}.`;
+  console.warn(`[risk-alerts] ${detail}`);
+  await ctx.store.audit(ctx.projectId, [{ action: "RISK_ALERT_ORPHAN_ADMISSION_BLOCKED", entityType: caseId ? "RISK_ALERT_CASE" : "RISK_ALERT_DIGEST", entityId: caseId ?? idempotencyKey, detail }]).catch(() => undefined);
+  return false;
+}
+
+/** UM registro por projeto e execução para as linhas adiadas porque o estado não pôde ser lido. */
+export async function auditStateReadDeferrals(ctx: SendContext): Promise<void> {
+  const count = ctx.stateReadDeferred?.size ?? 0;
+  if (count === 0) return;
+  const detail = `Estado da outbox não pôde ser lido: ${count} linha(s) adiada(s) nesta execução, sem reivindicação nem tentativa gasta.`;
+  console.warn(`[risk-alerts] ${detail}`);
+  await ctx.store.audit(ctx.projectId, [{ action: "RISK_ALERT_STATE_READ_DEFERRED", entityType: "RISK_ALERT_CYCLE", entityId: ctx.projectId, detail }]).catch(() => undefined);
+}
+
 async function deliver(ctx: SendContext, outboxId: string, caseId: string | null, recipientUserId: string, recipientEmail: string, built: BuiltEmail, notificationType: string, escalationLevel: string | null, idempotencyKey: string, riskLevel?: string): Promise<"SENT" | "FAILED" | "SKIPPED"> {
   // Ciclos simultâneos (instâncias/execuções sobrepostas): só quem reivindicar a linha envia.
   // Quem perde NÃO envia nem altera a linha (o vencedor é o dono dela).
@@ -621,11 +662,13 @@ async function deliver(ctx: SendContext, outboxId: string, caseId: string | null
     dedupKey: idempotencyKey,
     priority: riskLevel === "CRITICAL" ? "CRITICAL" : null,
   };
+  // Lote esgotado: nem consulta o estado da linha (ela fica PENDING). O orçamento só é CONSUMIDO depois do portão, então uma linha adiada
+  // não gasta a vaga e a próxima elegível a aproveita.
+  if (ctx.sendBudget && ctx.sendBudget.remaining <= 0) return "SKIPPED";
+  // ANTES do portão (a órfã consome cota) e da reivindicação (um DUPLICATE gastaria a tentativa e quebraria a prova).
+  if (!(await recoverOrphanAdmissions(ctx, caseId, idempotencyKey))) return "SKIPPED";
   if (!(await checkAlertCapacity(ctx.provider, governance)).allowed) return "SKIPPED";
-  if (ctx.sendBudget) {
-    if (ctx.sendBudget.remaining <= 0) return "SKIPPED"; // lote da execução esgotado: a linha fica PENDING (não reivindicada, sem tentativa gasta)
-    ctx.sendBudget.remaining -= 1;
-  }
+  if (ctx.sendBudget) ctx.sendBudget.remaining -= 1;
   if (!(await ctx.store.claimOutbox(outboxId, ctx.nowIso))) return "SKIPPED";
   // Override de ENTREGA do piloto: só o To muda (nunca CC/BCC); o destinatário
   // lógico (recipientUserId/recipientEmail) permanece na outbox e na auditoria.
@@ -717,7 +760,8 @@ async function deliver(ctx: SendContext, outboxId: string, caseId: string | null
     // Classe da falha (diagnóstico normalizado do provedor): PERMANENTE e INCERTA saem da fila — a incerta pode ter sido
     // aceita e reenviar duplicaria; só a transitória volta a ser tentada (limitada por MAX_SEND_ATTEMPTS).
     const failureClass = classifySendFailure(error);
-    await ctx.store.markFailed(outboxId, sanitizeError(message), { attemptAlreadyClaimed: true, failureClass });
+    // AlertSendBlockedError só é lançado pela ADMISSÃO do governador, antes de inner.send: vira evidência estruturada na linha.
+    await ctx.store.markFailed(outboxId, sanitizeError(message), { attemptAlreadyClaimed: true, failureClass, ...(error instanceof AlertSendBlockedError ? { governorBlockReason: error.reason, governorBlockAdmissionId: error.orphanAdmissionId } : {}) });
     await ctx.store.audit(ctx.projectId, [{ action: "RISK_ALERT_EMAIL_FAILED", entityType: "RISK_ALERT_OUTBOX", entityId: outboxId, detail: `Falha de envio (${idempotencyKey}) [${failureClass}: ${FAILURE_CLASS_NOTES[failureClass]}]: ${sanitizeError(message)}` }]);
     return "FAILED";
   }
@@ -863,7 +907,7 @@ async function sendPendingDigest(row: PendingOutboxRow, ctx: SendContext): Promi
   return outcome;
 }
 
-async function sendPendingRow(row: PendingOutboxRow, ctx: SendContext): Promise<"SENT" | "FAILED" | "SKIPPED"> {
+export async function sendPendingRow(row: PendingOutboxRow, ctx: SendContext): Promise<"SENT" | "FAILED" | "SKIPPED"> {
   const config = ctx.snapshot.config;
   if (!config) {
     await ctx.store.markSkipped(row.id, "Projeto sem configuração.");

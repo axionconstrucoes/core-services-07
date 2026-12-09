@@ -94,6 +94,8 @@ export interface OutboxRetryInfo {
   emailId: string | null;
   lastError: string | null;
   attemptCount: number;
+  /** Evidências estruturadas da linha (governorBlocks). */
+  payloadSummary?: Record<string, unknown>;
 }
 
 export interface OutboundMessageRecord {
@@ -146,9 +148,10 @@ export interface RiskAlertStore {
   loadCaseRecord(caseId: string): Promise<RiskCaseRecord | null>;
   markSent(id: string, result: { recipientEmail: string; provider: string; providerMessageId: string; emailId: string | null; sentAt: string; messageIdHeader: string; conversationId: string | null }): Promise<void>;
   /**
-   * Reivindica a linha da outbox ANTES de enviar (lease): concedido só quando status = PENDING, há tentativas
-   * restantes e NÃO existe lease vigente (claimed_at). Conta a tentativa. Devolve false quando outro ciclo já a
-   * reivindicou/enviou — nesse caso NÃO enviar. nowIso = relógio do ciclo (o lease expira após CLAIM_LEASE_MS).
+   * Reivindica a linha da outbox ANTES de enviar: concedido só quando status = PENDING, há tentativas restantes e a
+   * linha NÃO está reivindicada (claimed_at nulo). Conta a tentativa. Devolve false quando outro ciclo já a
+   * reivindicou/enviou — nesse caso NÃO enviar. Reivindicação com mais de CLAIM_LEASE_MS (relógio = nowIso) e sem
+   * desfecho vira FAILED/UNCERTAIN, sem reenvio automático.
    */
   claimOutbox(id: string, nowIso: string): Promise<boolean>;
   /**
@@ -156,7 +159,7 @@ export interface RiskAlertStore {
    * failureClass: PERMANENT/UNCERTAIN encerram a linha (FAILED) na hora; RETRYABLE (padrão) volta a PENDING até MAX_SEND_ATTEMPTS.
    * Nunca altera uma linha já SENT (aceita pelo provedor).
    */
-  markFailed(id: string, sanitizedError: string, options?: { attemptAlreadyClaimed?: boolean; failureClass?: SendFailureClass }): Promise<void>;
+  markFailed(id: string, sanitizedError: string, options?: { attemptAlreadyClaimed?: boolean; failureClass?: SendFailureClass; governorBlockReason?: string; governorBlockAdmissionId?: string }): Promise<void>;
   markSkipped(id: string, reason: string): Promise<void>;
   markDigestWindow(caseIds: string[], window: string): Promise<void>;
   recordEmail(projectId: string, input: { from: string; to: string; subject: string; sentAt: string; snippet: string }): Promise<string | null>;

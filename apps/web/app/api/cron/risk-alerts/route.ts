@@ -1,7 +1,7 @@
 import { runGmailPilotAuthCheck } from "@/lib/email/gmail-auth-check";
 import { isCronRequestAuthorized, isRiskSchedulerRequestAuthorized, RISK_ALERTS_CRON_SECRET_ENV, SCHEDULER_RISK_CRON_SECRET_ENV } from "@/lib/cron/cron-request-auth";
 import { isWeeklyReportsEnabled } from "@/lib/feature-flags/weekly-reports";
-import { authorizePilotSingleRequest, runPilotSingleAlert } from "@/lib/risk-alerts/run-pilot-single-alert";
+import { authorizePilotSingleRequest, runPilotSingleAlert, runPilotSingleConfirmation } from "@/lib/risk-alerts/run-pilot-single-alert";
 import { runRiskAlertCycle } from "@/lib/risk-alerts/run-risk-alert-cycle";
 import { runInboundMailboxCheck } from "@/lib/risk-alerts/replies/inbound-check";
 import { startRouteMetrics } from "@/lib/cron/route-metrics";
@@ -27,6 +27,7 @@ import { createDefaultCycleExpertConsultant } from "@/lib/risk-alerts/experts/cy
 //   simula (sem escrita/envio). ?pilotSingleRecipient=<uuid do usuário da allowlist> seleciona UM destinatário lógico (obrigatório
 //   na execução real quando a entrega é a caixa única axion@). Sem dryRun, só envia se o id do caso for IDÊNTICO ao configurado em
 //   ACC_PILOT_SINGLE_ALERT_CASE_ID no servidor (armamento explícito e removível); ausente/divergente => 403.
+//   &pilotSingleStage=confirmation => em vez do alerta, entrega UMA confirmação de resposta pendente do caso de TESTE armado.
 // - ?dryRun=1&inboundCheck=1 => acrescenta ao dry-run o bloco `inboundCheck` (inbound-check.ts): prova, com as variáveis
 //   ACC_RISK_ALERTS_INBOUND_* DESTA implantação (Vercel), a renovação do token, o escopo concedido e o perfil da caixa configurada —
 //   mesmo com zero escalonamentos. Só indicadores (nenhum e-mail/token), sem consultar mensagens, sem gravar, sem enviar.
@@ -99,7 +100,8 @@ export async function GET(request: Request) {
     if (!pilotSingle.ok) return Response.json({ error: pilotSingle.error }, { status: pilotSingle.status });
     inFlight = true;
     try {
-      const single = await runPilotSingleAlert({ caseId: pilotSingle.caseId, dryRun: pilotSingle.dryRun, recipientUserId: pilotSingle.recipientUserId });
+      const run = pilotSingle.stage === "confirmation" ? runPilotSingleConfirmation : runPilotSingleAlert;
+      const single = await run({ caseId: pilotSingle.caseId, dryRun: pilotSingle.dryRun, recipientUserId: pilotSingle.recipientUserId });
       return Response.json(single, { status: single.failed > 0 ? 207 : 200 });
     } catch {
       return Response.json({ error: "Falha na execução única do piloto." }, { status: 500 });

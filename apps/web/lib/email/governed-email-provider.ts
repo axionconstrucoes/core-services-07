@@ -7,14 +7,16 @@
 
 import { EmailSendError, type EmailProvider, type SendEmailInput, type SendEmailResult } from "./email-provider";
 import { classifySendFailure } from "./outbound-delivery";
-import { GOVERNOR_ACTIONS, ALERT_TYPE_CATALOG, admitAlertSend, parseGovernorConfig, peekAlertCapacity, releaseAdmission, type AlertGovernanceContext, type CapacityResult, type GovernorEnv, type GovernorLedger, type GovernorSuppressionReason } from "./alert-send-governor";
+import { GOVERNOR_ACTIONS, ALERT_TYPE_CATALOG, admitAlertSend, parseGovernorConfig, peekAlertCapacity, releaseAdmission, releaseOrphan, type AlertGovernanceContext, type CapacityResult, type GovernorEnv, type GovernorLedger, type GovernorSuppressionReason } from "./alert-send-governor";
 
 export class AlertSendBlockedError extends EmailSendError {
   readonly reason: GovernorSuppressionReason;
-  constructor(reason: GovernorSuppressionReason, detail: string) {
+  readonly orphanAdmissionId: string | undefined;
+  constructor(reason: GovernorSuppressionReason, detail: string, orphanAdmissionId?: string) {
     super(`Envio bloqueado pelo governador de alertas (${reason}): ${detail}`, { classification: "BLOCKED_BY_GOVERNOR", reason });
     this.name = "AlertSendBlockedError";
     this.reason = reason;
+    this.orphanAdmissionId = orphanAdmissionId;
   }
 }
 
@@ -27,6 +29,8 @@ export interface GovernedEmailProviderOptions {
   now?: () => Date;
   newId?: () => string;
 }
+
+export type OrphanRelease = { projectId: string; dedupKey: string; admissionId: string };
 
 export class GovernedEmailProvider implements EmailProvider {
   private readonly options: GovernedEmailProviderOptions;
@@ -82,6 +86,16 @@ export class GovernedEmailProvider implements EmailProvider {
     }
   }
 
+  /** Devolve uma admissão órfã desta chave. Nunca lança; false = ledger indisponível ou id que não é da chave. */
+  async releaseOrphanAdmission(input: OrphanRelease): Promise<boolean> {
+    try {
+      const ledger = this.options.ledger?.();
+      return ledger ? await releaseOrphan(ledger, input, (this.options.now ?? (() => new Date()))()) : false;
+    } catch {
+      return false;
+    }
+  }
+
   async send(input: SendEmailInput): Promise<SendEmailResult> {
     const { inner } = this.options;
     const now = (this.options.now ?? (() => new Date()))();
@@ -100,7 +114,7 @@ export class GovernedEmailProvider implements EmailProvider {
       now,
       newId: this.options.newId ?? (() => globalThis.crypto.randomUUID()),
     });
-    if (!decision.allow) throw new AlertSendBlockedError(decision.reason, decision.detail);
+    if (!decision.allow) throw new AlertSendBlockedError(decision.reason, decision.detail, decision.orphanAdmissionId);
     try {
       return await inner.send(input);
     } catch (error) {
@@ -125,4 +139,11 @@ export async function checkAlertCapacity(provider: unknown, governance: AlertGov
   const p = provider as { checkCapacity?: (g: AlertGovernanceContext) => Promise<CapacityResult> } | null;
   if (!p || typeof p.checkCapacity !== "function") return { allowed: true };
   return p.checkCapacity(governance);
+}
+
+/** Sem releaseOrphanAdmission não há como devolver: false (a linha com admissão órfã fica bloqueada). */
+export async function releaseOrphanAdmission(provider: unknown, input: OrphanRelease): Promise<boolean> {
+  const p = provider as { releaseOrphanAdmission?: (i: OrphanRelease) => Promise<boolean> } | null;
+  if (!p || typeof p.releaseOrphanAdmission !== "function") return false;
+  return p.releaseOrphanAdmission(input);
 }
