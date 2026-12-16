@@ -595,6 +595,56 @@ export const ADMIN_HELP: FeatureHelpDefinition[] = [
     consequences: ["Nada é gravado até confirmar o formulário."],
   },
   {
+    id: "admin.usuarios.diretorio-pesquisa",
+    kind: "field",
+    module: M,
+    version: V,
+    title: "Pesquisar no diretório",
+    shortDescription: "Filtra a lista do diretório corporativo por nome, e-mail ou departamento.",
+    description:
+      "Pesquisa apenas entre os colaboradores já carregados no espelho local do diretório; não consulta o Google Workspace em tempo real.",
+  },
+  {
+    id: "admin.usuarios.diretorio-filtro",
+    kind: "field",
+    module: M,
+    version: V,
+    title: "Filtro do diretório",
+    shortDescription: "Mostra só os selecionáveis, suspensos, com conflito de identidade ou que já estão no ACC.",
+    description:
+      "Selecionáveis são pessoas do domínio corporativo, ativas, sem conflito de identidade e ainda sem perfil no ACC. Os demais ficam visíveis, mas sem caixa de seleção.",
+  },
+  {
+    id: "admin.usuarios.diretorio-selecao",
+    kind: "field",
+    module: M,
+    version: V,
+    title: "Seleção de colaboradores do diretório",
+    shortDescription: "Caixa de seleção por linha e para todos os selecionáveis visíveis; selecionar não concede acesso.",
+    description:
+      "A seleção só define quem entra no pré-cadastro em lote (máximo de 50). O acesso ao ACC é ativado quando a pessoa entra com o e-mail corporativo; papéis elevados são atribuídos individualmente.",
+  },
+  {
+    id: "admin.usuarios.diretorio-papel",
+    kind: "field",
+    module: M,
+    version: V,
+    title: "Papel do lote",
+    shortDescription: "Papel aplicado a todos os selecionados: Colaborador ou Gerente.",
+    description:
+      "Administrador não é permitido em lote e exige o fluxo individual. A escolha é obrigatória e vale para todo o lote.",
+  },
+  {
+    id: "admin.usuarios.diretorio-area",
+    kind: "field",
+    module: M,
+    version: V,
+    title: "Área do lote",
+    shortDescription: "Área aplicada a todos os selecionados no pré-cadastro.",
+    description:
+      "A escolha é obrigatória e vale para todo o lote; pode ser ajustada depois, individualmente.",
+  },
+  {
     id: "admin.usuarios.busca-email",
     kind: "field",
     module: M,

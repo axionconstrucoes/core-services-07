@@ -5,7 +5,9 @@
 //  - Controle ausente, consulta indisponível, período inválido/futuro/vencido, revogação: nunca verde operacional.
 //  - Conteúdo armazenado, extraído e disponível para análise são etapas diferentes.
 //  - Não há campo para marcar manualmente um farol: o estado é derivado das evidências.
-export type Beacon = { ok: boolean; label: string; reason: string; /** data (ISO) da evidência que sustenta o farol, quando existe */ at: string | null };
+/** Tom semântico (R13): VERDE comprovado · AMARELO pendente de autorização/ação · LARANJA degradado/parcial · VERMELHO falha efetiva · CINZA_ESCURO não verificado/evidência insuficiente. Opcional: ausente = VERDE se ok, VERMELHO se não. */
+export type BeaconTone = "VERDE" | "AMARELO" | "LARANJA" | "VERMELHO" | "CINZA_ESCURO";
+export type Beacon = { ok: boolean; label: string; reason: string; /** data (ISO) da evidência que sustenta o farol, quando existe */ at: string | null; tone?: BeaconTone };
 
 export type MatrixMember = { userId: string; status: string; area: string | null; user: { name: string; email: string } };
 export type MatrixAuthorization = { user_id: string; account_email: string; status: string; requested_at: string };
@@ -74,8 +76,13 @@ export type SharedSourceRow = {
 };
 
 const norm = (value: string) => value.trim().toLowerCase();
-const ok = (label: string, reason: string, at: string | null = null): Beacon => ({ ok: true, label, reason, at });
-const bad = (label: string, reason: string, at: string | null = null): Beacon => ({ ok: false, label, reason, at });
+const ok = (label: string, reason: string, at: string | null = null): Beacon => ({ ok: true, label, reason, at, tone: "VERDE" });
+/** Rótulos que NÃO são falha comprovada. `ok` continua false (só VERDE comprova); o tom evita falso vermelho. Qualquer rótulo fora das listas permanece VERMELHO. */
+const AMARELO = new Set(["Não solicitado", "Aguardando aceite", "Pendente", "Coleta desligada", "Caixa fora da coleta", "Período futuro"]);
+const CINZA_ESCURO = new Set(["Sem comprovação", "Não comprovada", "Conexão não comprovada", "Coleta não comprovada", "Acesso não comprovado", "Execução não atribuível", "Sem registro validado"]);
+const LARANJA = new Set(["Coleta desatualizada", "Coleta interrompida", "Anexos incompletos", "Corpos ausentes", "Histórico importado"]);
+const toneOf = (label: string): BeaconTone => (AMARELO.has(label) ? "AMARELO" : CINZA_ESCURO.has(label) ? "CINZA_ESCURO" : LARANJA.has(label) ? "LARANJA" : "VERMELHO");
+const bad = (label: string, reason: string, at: string | null = null): Beacon => ({ ok: false, label, reason, at, tone: toneOf(label) });
 const consentText: Record<string, string> = {
   PENDENTE: "Aceite pendente: o usuário ainda não decidiu.", RECUSADO: "Aceite recusado pelo usuário.", REVOGADO: "Aceite revogado.",
   EXPIRADO: "Aceite expirado.", CANCELADO: "Solicitação cancelada.",

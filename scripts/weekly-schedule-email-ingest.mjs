@@ -462,7 +462,14 @@ if (phases.has("replies") && (apply || repliesDryRun)) {
   const riskStore = createSupabaseRiskAlertStore(supabase);
   if (gmail) summary.replies = { status: "OK", threads: 0, replyToMatches: 0, captured: 0, skippedProjects: [], processed: [] };
 
-  for (const config of gmail ? configs : []) {
+  // Contenção seletiva (ACC_REPLIES_HOLD_PROJECT_IDS): projetos retidos saem desta fase sem parar os demais.
+  const { parseRepliesHold, applyRepliesHold } = await import("./lib/replies-hold.mjs");
+  const repliesHold = parseRepliesHold(process.env.ACC_REPLIES_HOLD_PROJECT_IDS);
+  const { active: repliesConfigs, held: heldConfigs } = applyRepliesHold(configs, repliesHold);
+  if (repliesHold.invalid.length > 0) console.log(`ACC_REPLIES_HOLD_PROJECT_IDS contém ${repliesHold.invalid.length} valor(es) inválido(s) (ignorados): corrija a lista.`);
+  if (heldConfigs.length > 0) console.log(`Respostas retidas por contenção seletiva em ${heldConfigs.length} projeto(s); a caixa não é lida para eles.`);
+  if (summary.replies) summary.replies.heldProjects = heldConfigs.length;
+  for (const config of gmail ? repliesConfigs : []) {
     // Override de entrega do projeto precisa ser a própria caixa dedicada —
     // senão as respostas chegariam a uma caixa que este worker não lê.
     const { data: overrideRow } = await supabase.from("project_weekly_schedule_ingestion_configs").select("pilot_delivery_override_email").eq("project_id", config.projectId).maybeSingle();
@@ -678,7 +685,7 @@ if (phases.has("replies") && (apply || repliesDryRun)) {
     // N3 — ação SLA, item do resumo semanal e alerta de contrato (token por item); mesma caixa, somente leitura.
     try {
       const { runTokenRepliesPhase } = await import("./lib/token-replies-phase.mjs");
-      summary.replies.tokenItems = await runTokenRepliesPhase({ supabase, gmail, mailbox, projectIds: configs.map((config) => config.projectId) });
+      summary.replies.tokenItems = await runTokenRepliesPhase({ supabase, gmail, mailbox, projectIds: repliesConfigs.map((config) => config.projectId) });
       console.log(`Respostas por item (SLA / resumo semanal / contrato): ${JSON.stringify(summary.replies.tokenItems)}`);
     } catch {
       summary.replies.tokenItems = { error: true };

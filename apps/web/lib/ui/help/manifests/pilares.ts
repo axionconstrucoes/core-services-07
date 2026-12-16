@@ -12,8 +12,8 @@ export const PILARES_MANIFEST: HelpManifest = {
   module: "pilares",
   routes: [ROUTE],
   elements: [
-    doc("module", "Menu lateral › Quatro Pilares", "menu.item"),
-    doc("page", "Quatro Pilares", "pagina.pagina"),
+    doc("module", "Menu lateral › Conceito Base", "menu.item"),
+    doc("page", "Conceito Base", "pagina.pagina"),
     doc("kpi", "Criticidade (pior pilar domina)", "pagina.criticidade-geral"),
     doc("status", "Severidade por pilar (Prazo, Custo, Segurança, Qualidade)", "pagina.severidade-pilar"),
     doc("status", "Painel PRAZO", "pagina.painel-prazo"),

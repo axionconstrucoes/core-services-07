@@ -1,7 +1,7 @@
 // Fase 5 / B — tipos do motor DETERMINÍSTICO de classificação de e-mail e sinais de risco. Puro (sem I/O, sem IA, sem rede).
 // Conteúdo de e-mail de terceiros é DADO NÃO CONFIÁVEL: nunca é instrução (lib/ai/security/external-content.ts).
 
-export const RULE_VERSION = "f5b-1.0.0";
+export const RULE_VERSION = "r25-1.0.0"; // r25: regras de SEGUROS e PROCEDIMENTOS_ENTREGA acrescentadas (nova versão => nova classificação; anteriores preservadas)
 
 export type ProjectLinkStatus = "LINKED" | "CANDIDATE" | "UNLINKED" | "AMBIGUOUS";
 export type Officiality =
@@ -18,7 +18,7 @@ export type AuthorityCheck =
   | "POSSIBLY_OUT_OF_SCOPE"
   | "NOT_APPLICABLE";
 /** Pilares: SOMENTE estes quatro (decisão do responsável, Fase 6). Jurídico e Comercial são ÁREAS funcionais (FunctionalArea). */
-export type Pillar = "PRAZO" | "CUSTO" | "SEGURANCA" | "QUALIDADE";
+export type Pillar = import("../pilares/official").OfficialPillar; // R24/A26: seis pilares (fonte única lib/pilares/official.ts); os 4 legados seguem válidos
 export type FunctionalArea = "JURIDICO" | "COMERCIAL";
 export type ClassificationStatus = "ANALYZED" | "NO_INDICATION" | "CANNOT_ANALYZE";
 

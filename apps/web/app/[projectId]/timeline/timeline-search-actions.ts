@@ -1,6 +1,7 @@
 "use server";
 
 import { createSupabaseServerClient } from "@axion/db/server";
+import { isListingMode } from "@/lib/timeline-search/archive-listing";
 import { normalizeExtractedText } from "@/lib/documents/extraction/repair-font-encoding";
 
 export interface TimelineArchiveHit {
@@ -38,6 +39,8 @@ export interface TimelineArchiveSearchInput {
   sources: string[];
   categories: string[];
   participants: string[];
+  /** A71: lista o acervo sem palavra-chave (respeita período, origem, categoria e participantes). */
+  listAll?: boolean;
 }
 
 function normalize(value: unknown): string {
@@ -124,8 +127,9 @@ export async function searchTimelineArchive(
   input: TimelineArchiveSearchInput
 ): Promise<TimelineArchiveSearchResult> {
   const query = input.query.trim();
+  const listing = isListingMode(query, input.listAll === true);
 
-  if (!query) {
+  if (!query && !listing) {
     return {
       ok: true,
       hits: [],
@@ -136,7 +140,7 @@ export async function searchTimelineArchive(
 
   const terms = termsFromQuery(query);
 
-  if (terms.length === 0) {
+  if (terms.length === 0 && !listing) {
     return {
       ok: true,
       hits: [],
@@ -476,7 +480,8 @@ export async function searchTimelineArchive(
     }
   }
 
-  for (const extraction of latestExtractionByVersion.values()) {
+  // Modo listagem: o texto integral não é listado (cada documento já aparece pela versão).
+  for (const extraction of listing ? [] : latestExtractionByVersion.values()) {
     const version = versionById.get(
       extraction.document_version_id
     );

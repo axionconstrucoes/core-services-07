@@ -9,6 +9,10 @@ const APPEND = "Cada gravação é uma nova linha (append-only): a anterior nunc
 const SRC_MIN = "Sem fonte (documento do projeto ou referência) o banco recusa o registro.";
 
 export const SEGUROS_F4B_HELP: FeatureHelpDefinition[] = [
+  // ---- R25 REV.04: exigências contratuais e validação versionada ----
+  seg("exigencias.painel", "message", "Exigências contratuais de seguro e validação de apólices", "Cadastro das exigências do contrato (cláusula e fonte), confirmação humana e validação versionada das apólices.",
+    "Só vale o que o contrato exige. Cada exigência é cadastrada como rascunho com cláusula e fonte e só passa a contar depois da confirmação de um administrador; pode ser revogada com motivo. A vigência exigida começa na data do contrato, salvo disposição expressa. A validação humana de uma apólice fica presa ao conteúdo aprovado (hash): se valor, vigência, cobertura, beneficiário, endosso ou documento mudarem, a validação deixa de valer e é preciso revalidar. Apólice não carregada não prova descumprimento: sem exigência confirmada ou sem documento, a conformidade fica INDETERMINADA.",
+    { source: "insurance_requirements, insurance_policy_validations (RPCs insurance_requirement_* e insurance_policy_validate)", permissions: `Ver: ${P_READ} Cadastrar/validar: ${P_MANAGE} Confirmar/revogar exigência: administrador do projeto.`, consequences: ["Nada é enviado por este painel.", "Rascunho não conta para o pilar SEGUROS."], humanReview: HUMAN }),
   // ---- coerência ----
   seg("coerencia.painel", "message", "Coerência minuta × apólice × contrato", "Compara segurado, beneficiário, objeto, vigência, importância segurada e obrigação garantida.",
     "Mostra, para a minuta escolhida, a comparação estruturada dos termos declarados no CONTRATO, na APÓLICE e na própria MINUTA. Valor ausente em um documento é SEM DADOS e não conta como divergência; só se comparam valores presentes. Faltar todos os termos de um dos três instrumentos impede a validação.",

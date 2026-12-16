@@ -217,7 +217,7 @@ check("CASO 39: o modelo é função pura das linhas recebidas (não lê relógi
   const model = read("apps/web/lib/pilares/model.ts");
   assert.doesNotMatch(model, /new Date\(\)|Date\.now\(|fetch\(|supabase/);
   const nav = read("apps/web/lib/ui/nav-items.ts");
-  assert.match(nav, /href: "pilares", label: "Quatro Pilares"/);
+  assert.match(nav, /href: "pilares", label: "Conceito Base"/);
 });
 
 // ---------------------------------------------------------------- rastreabilidade e ajuda
@@ -243,6 +243,16 @@ check("página: SEM DADOS explícito, fonte em cada cartão, ⓘ ao lado do rót
   assert.match(page, /min-h-11/);
   assert.doesNotMatch(page.replace(/<PageHeader[\s\S]*?\/>/, ""), /\btitle=/);
   assert.doesNotMatch(page, /<(button|a)\b[^>]*>[^<]*<FeatureInfo/);
+});
+
+check("R14: criticidade ≠ disponibilidade — sem consequência mas com indicadores com dados => SEM_CONSEQUENCIA; sem nada => SEM_DADOS; com consequência => GRAU", () => {
+  const empty = M.buildPillarsDashboard(emptyInput());
+  for (const p of empty.panels.filter((x) => x.id !== "JURIDICO_SEGUROS")) assert.equal(M.pillarBadgeState(p).state, "SEM_DADOS", p.id);
+  const withData = { worstSeverity: null, kpis: [{ value: 3 }, { value: null }] };
+  const s = M.pillarBadgeState(withData);
+  assert.deepEqual([s.state, s.withData, s.total], ["SEM_CONSEQUENCIA", 1, 2]);
+  assert.equal(M.pillarBadgeState({ worstSeverity: "HIGH", kpis: [{ value: null }] }).state, "GRAU");
+  assert.equal(M.pillarBadgeState(undefined).state, "SEM_DADOS");
 });
 
 console.log(`\nResultado: ${passed} OK, ${failed} falha(s).`);

@@ -13,10 +13,13 @@ import { getCurrentProjectPermission } from "@/lib/contract-review";
 import { getProjectMembers } from "@/lib/data";
 import { getAddableProfiles } from "@/lib/users/addable-profiles";
 import { planParticipantChanges, type MemberInput } from "@/lib/users/participant-selection";
+import { loadDirectory } from "@/lib/directory/load-directory";
+import { runPreRegistrationBatch } from "@/lib/directory/preregister-batch";
 import type {
   AddProjectMemberState,
   FoundProfile,
   PreRegisterMemberState,
+  DirectoryBatchState,
   SaveParticipantsState,
   SearchProfileState,
   SetMemberJobTitleState,
@@ -465,4 +468,49 @@ export async function saveProjectParticipantsAction(
   } catch (error) {
     return fail(error instanceof Error ? error.message : "Falha ao salvar participantes.");
   }
+}
+
+// R25/A16 — pré-cadastro EM LOTE a partir do diretório corporativo (checkbox). Só ADMINISTRADOR do projeto. O diretório é RECARREGADO no servidor
+// (a lista vinda do navegador nunca é confiável); papel/área são escolhidos explicitamente e valem para o lote; ADMINISTRADOR não é permitido em lote;
+// o lote apenas PREPARA (directory_stage_preregistration): não cria convite nem vínculo. A confirmação é INDIVIDUAL (confirmStagedPreRegistrationAction),
+// só então a RPC oficial pre_register_project_member cria o convite PENDING. Nenhum acesso é concedido pelo lote.
+export async function preRegisterDirectorySelectionAction(_prev: DirectoryBatchState, formData: FormData): Promise<DirectoryBatchState> {
+  try {
+    const projectId = requiredField(formData, "projectId");
+    const permission = await getCurrentProjectPermission(projectId);
+    if (permission !== "ADMINISTRADOR") return { error: "Apenas administradores do projeto podem preparar pré-cadastros a partir do diretório.", success: false, items: [] };
+    const supabase = await createSupabaseServerClient();
+    const { data: profs } = await supabase.from("profiles").select("id, email");
+    const dir = await loadDirectory(supabase, { domain: AXION_EMAIL_DOMAIN.slice(1), profiles: ((profs ?? []) as Array<{ id: string; email: string | null }>).filter((p) => !!p.email).map((p) => ({ id: p.id, email: p.email as string })) });
+    if (!dir.report) return { error: dir.message, success: false, items: [] };
+    const selected = formData.getAll("email").map((v) => String(v));
+    const result = await runPreRegistrationBatch({
+      projectId, rows: dir.report.rows, selectedEmails: selected, permission: String(formData.get("permission") ?? ""), area: String(formData.get("area") ?? ""),
+      rpc: (args) => supabase.rpc("directory_stage_preregistration", args),
+    });
+    if (!result.ok) return { error: result.error, success: false, items: result.items };
+    revalidatePath(`/${projectId}/usuarios`);
+    return { error: null, success: result.items.every((i) => i.outcome !== "FALHOU"), items: result.items };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Falha ao preparar a seleção do diretório.", success: false, items: [] };
+  }
+}
+
+// R25/A16 (AUD-R25-04) — confirmação INDIVIDUAL de uma pessoa preparada: só aqui o convite PENDING é criado (RPC valida ADMINISTRADOR do projeto).
+export async function confirmStagedPreRegistrationAction(formData: FormData): Promise<void> {
+  const projectId = requiredField(formData, "projectId");
+  const stagedId = requiredField(formData, "stagedId");
+  const supabase = await createSupabaseServerClient();
+  const { error } = await supabase.rpc("directory_confirm_staged", { p_staged_id: stagedId });
+  if (error) throw new Error(error.message);
+  revalidatePath(`/${projectId}/usuarios`);
+}
+
+export async function cancelStagedPreRegistrationAction(formData: FormData): Promise<void> {
+  const projectId = requiredField(formData, "projectId");
+  const stagedId = requiredField(formData, "stagedId");
+  const supabase = await createSupabaseServerClient();
+  const { error } = await supabase.rpc("directory_cancel_staged", { p_staged_id: stagedId });
+  if (error) throw new Error(error.message);
+  revalidatePath(`/${projectId}/usuarios`);
 }

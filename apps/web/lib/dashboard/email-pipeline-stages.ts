@@ -42,6 +42,10 @@ export interface EmailPipelineFacts {
   latestEmailAt: string | null;
   /** Contagens da risk_alert_outbox por status (null = leitura indisponível). */
   outbox: { sent: number; suppressed: number; pending: number; failed: number; skipped: number } | null;
+  /** Subconjunto de `outbox.failed` com resultado incerto (failure_class UNCERTAIN). Ausente/null = não informado. */
+  uncertainOutbox?: number | null;
+  /** Decisões de reconciliação já registradas no Event Ledger para as linhas UNCERTAIN (R09). Ausente/null = não informado (tudo pendente). */
+  uncertainReconciled?: { confirmedSent: number; notSentProven: number; indeterminate: number } | null;
   /** Linhas da outbox originadas por resposta de e-mail (null = leitura indisponível). */
   emailReplyOrigins: number | null;
 }
@@ -114,7 +118,22 @@ export function resolveEmailPipelineStages(f: EmailPipelineFacts): EmailPipeline
     if (o.suppressed) parts.push(`${o.suppressed} suprimido(s)`);
     if (o.pending) parts.push(`${o.pending} pendente(s)`);
     if (o.failed) parts.push(`${o.failed} com falha`);
-    const state: EmailStageState = o.failed > 0 ? "ATENCAO" : o.sent > 0 ? "OK" : "PENDENTE";
+    // UNCERTAIN é terminal e NUNCA é reenviada: precisa de conferência humana em "Enviados" antes de qualquer decisão.
+    const rec = f.uncertainReconciled ?? null;
+    if (f.uncertainOutbox && !rec) parts.push(`${f.uncertainOutbox} com resultado incerto — verificar Enviados antes de reenviar`);
+    if (f.uncertainOutbox && rec) {
+      // R09: o histórico é preservado (as linhas seguem UNCERTAIN); só se distingue o que ainda precisa de conferência do que já foi reconciliado.
+      const reconciled = rec.confirmedSent + rec.notSentProven + rec.indeterminate;
+      const pending = Math.max(0, f.uncertainOutbox - reconciled);
+      if (pending > 0) parts.push(`${pending} com resultado incerto pendente de reconciliação — verificar Enviados antes de reenviar`);
+      if (reconciled > 0) {
+        const detail = [rec.confirmedSent ? `${rec.confirmedSent} envio confirmado` : "", rec.notSentProven ? `${rec.notSentProven} não enviado comprovado (aguarda nova autorização)` : "", rec.indeterminate ? `${rec.indeterminate} indeterminada(s), seguem bloqueadas` : ""].filter(Boolean).join("; ");
+        parts.push(`${reconciled} já reconciliada(s): ${detail}`);
+      }
+    }
+    // Falha com envio CONFIRMADO por reconciliação já não é pendência; as demais (inclusive "não enviado" e indeterminadas) seguem em atenção.
+    const stillOpen = o.failed - (rec ? rec.confirmedSent : 0);
+    const state: EmailStageState = stillOpen > 0 ? "ATENCAO" : o.sent > 0 || o.failed > 0 ? "OK" : "PENDENTE";
     stages.push({ key: "SENDING", label: "Envio operacional (alertas)", state, detail: o.sent + o.suppressed + o.pending + o.failed + o.skipped === 0 ? "nenhum envio registrado" : parts.join(", ") });
   }
 

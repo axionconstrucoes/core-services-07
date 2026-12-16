@@ -27,3 +27,4 @@ next-dev-*.log
 *.backup-*
 /patch-*.py
 /fix-formalizedVariation.py
+apps/web/.next-build.lock

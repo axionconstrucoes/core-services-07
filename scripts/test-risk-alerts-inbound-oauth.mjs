@@ -113,7 +113,7 @@ await check("6. Worker: users.getProfile obrigatório; divergência => BLOCKED_M
   assert(phase7.includes("gmailClient.users.getProfile({ userId: \"me\" })"), "getProfile na fase 7");
   assert(phase7.includes("inboundProfileMatchesMailbox(profileEmail, inbound.credentials.mailbox)"));
   assert(phase7.includes('status: "BLOCKED_MAILBOX_MISMATCH"') && phase7.includes("repliesBlocked = true;"));
-  assert(phase7.includes("const gmail = repliesBlocked ? null : gmailClient;") && phase7.includes("for (const config of gmail ? configs : [])"), "nenhum projeto é lido quando bloqueado/pulado");
+  assert(phase7.includes("const gmail = repliesBlocked ? null : gmailClient;") && phase7.includes("for (const config of gmail ? repliesConfigs : [])") && phase7.includes("applyRepliesHold(configs, repliesHold)"), "nenhum projeto é lido quando bloqueado/pulado (R07: repliesConfigs = configs menos os retidos)");
   assert(worker.includes("if (repliesBlocked) process.exitCode = 1;"), "job termina com erro visível apenas no bloqueio");
   assert(!/SKIPPED_NOT_CONFIGURED[^\n]*exitCode|exitCode[^\n]*SKIPPED_NOT_CONFIGURED/.test(worker), "credenciais ausentes NÃO falham o job");
   assert(!phase7.includes("process.exit("), "nenhuma saída abrupta dentro da fase 7 (demais fases já concluídas; resumo ainda é impresso)");

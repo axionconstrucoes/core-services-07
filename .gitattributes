@@ -1,3 +1,6 @@
 
 # Lista de testes do test:scripts: merge por união (cada agente acrescenta linhas sem conflito)
 scripts/test-scripts.list merge=union
+
+# Historico append-only: bytes exatos (hash SHA256 do manifesto); sem conversao CRLF/LF
+docs/homologacao/historico/** -text

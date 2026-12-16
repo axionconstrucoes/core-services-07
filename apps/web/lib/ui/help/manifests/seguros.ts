@@ -14,6 +14,7 @@ export const SEGUROS_MANIFEST: HelpManifest = {
   elements: [
     { route: "*", kind: "module", label: "Menu lateral › Menu: Seguros", helpId: "seguros.menu.item" },
     { route: "/[projectId]/seguros", kind: "page", label: "Seguros, fianças e sinistros", helpId: "seguros.pagina.visao-geral" },
+    { route: "/[projectId]/seguros", kind: "message", label: "Exigências contratuais de seguro e validação de apólices", helpId: "seguros.exigencias.painel" },
     { route: "/[projectId]/seguros", kind: "tab", label: "Aba Painel", helpId: "seguros.abas.painel" },
     { route: "/[projectId]/seguros", kind: "tab", label: "Aba Apólices", helpId: "seguros.abas.apolices" },
     { route: "/[projectId]/seguros", kind: "tab", label: "Aba Fianças e garantias", helpId: "seguros.abas.garantias" },

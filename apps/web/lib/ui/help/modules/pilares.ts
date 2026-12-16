@@ -24,7 +24,7 @@ export const PILARES_HELP: FeatureHelpDefinition[] = [
   // ------------------------------------------------------------------ menu e página
   entry("module", {
     id: "pilares.menu.item",
-    title: "Quatro Pilares (menu)",
+    title: "Conceito Base (menu)",
     shortDescription: "Abre o dashboard de PRAZO, CUSTO, SEGURANÇA e QUALIDADE, com o painel Jurídico/Seguros.",
     description:
       "Item do menu lateral que leva a /{obra}/pilares: a leitura consolidada, por pilar, dos fatos já registrados no ACC (cronograma, SLA, custos de não qualidade, SSMA, RNC, garantias, seguros e sinistros).",
@@ -35,7 +35,7 @@ export const PILARES_HELP: FeatureHelpDefinition[] = [
   }),
   entry("page", {
     id: "pilares.pagina.pagina",
-    title: "Quatro Pilares — dashboard",
+    title: "Conceito Base — dashboard",
     shortDescription: "PRAZO, CUSTO, SEGURANÇA e QUALIDADE da obra, mais Jurídico/Seguros, com fonte em cada indicador.",
     description:
       "Tela somente de leitura. Cada painel reúne indicadores calculados sobre dados reais do projeto: cronograma, avanço e SLA (PRAZO); retrabalho, garantias e exposição (CUSTO); ocorrências e riscos SSMA (SEGURANÇA); RNC, reclamações, inspeções e garantias (QUALIDADE); apólices, endossos, garantias e sinistros (JURÍDICO/SEGUROS). No topo, a criticidade segue a regra do pior pilar.",

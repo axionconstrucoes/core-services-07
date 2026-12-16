@@ -27,8 +27,8 @@ const eq = (a, b, m) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new
 const M1 = read("supabase/migrations/20261209100000_email_signal_pillars_and_review.sql");
 const M2 = read("supabase/migrations/20261209101000_external_org_global_admin_and_change_requests.sql");
 
-check("pilares: SOMENTE PRAZO, CUSTO, SEGURANCA, QUALIDADE; áreas funcionais JURIDICO e COMERCIAL (não são pilares)", () => {
-  eq([...P.PILLARS], ["PRAZO", "CUSTO", "SEGURANCA", "QUALIDADE"], "pilares");
+check("pilares: os SEIS oficiais (R25; os 4 históricos incluídos); áreas funcionais JURIDICO e COMERCIAL (não são pilares)", () => {
+  eq([...P.PILLARS], ["PRAZO", "CUSTO", "SEGURANCA", "QUALIDADE", "SEGUROS", "PROCEDIMENTOS_ENTREGA"], "pilares");
   eq([...P.FUNCTIONAL_AREAS], ["JURIDICO", "COMERCIAL"], "áreas");
   ok(!P.PILLARS.includes("JURIDICO") && !P.PILLARS.includes("COMERCIAL"), "Jurídico/Comercial não podem ser pilares");
 });

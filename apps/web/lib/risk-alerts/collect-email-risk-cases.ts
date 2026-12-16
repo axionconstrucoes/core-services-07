@@ -22,7 +22,7 @@ import type { SlaArea } from "@/lib/sla/types";
 
 import type { RiskCaseInput, RiskCaseLevel } from "./types";
 
-export type EmailSignalPillar = "PRAZO" | "CUSTO" | "SEGURANCA" | "QUALIDADE" | "JURIDICO";
+export type EmailSignalPillar = "PRAZO" | "CUSTO" | "SEGURANCA" | "QUALIDADE" | "SEGUROS" | "PROCEDIMENTOS_ENTREGA" | "JURIDICO";
 
 /** Linha de email_risk_signals (contrato da Frente B) já unida à classificação da mensagem. */
 export interface EmailRiskSignalRow {
@@ -56,6 +56,8 @@ export const EMAIL_PILLAR_AREA: Record<EmailSignalPillar, SlaArea> = {
   CUSTO: "COMERCIAL",
   SEGURANCA: "ESG_SSMA",
   QUALIDADE: "QUALIDADE",
+  SEGUROS: "JURIDICO", // a leitura de cobertura é jurídica (ver LEGAL_KIND)
+  PROCEDIMENTOS_ENTREGA: "ENGENHARIA",
   JURIDICO: "JURIDICO",
 };
 
@@ -64,6 +66,8 @@ const PILLAR_LABEL: Record<EmailSignalPillar, string> = {
   CUSTO: "Custo",
   SEGURANCA: "Segurança",
   QUALIDADE: "Qualidade",
+  SEGUROS: "Seguros",
+  PROCEDIMENTOS_ENTREGA: "Procedimentos de Entrega",
   JURIDICO: "Jurídico",
 };
 

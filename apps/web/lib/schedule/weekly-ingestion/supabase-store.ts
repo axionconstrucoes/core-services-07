@@ -1358,7 +1358,7 @@ export function createSupabaseWeeklyReportWorkbookStore(supabase: SupabaseClient
       const workbookId = workbook.id as string;
 
       for (const sheet of input.sheets) {
-        const { error: sheetError } = await supabase.from("weekly_report_sheets").upsert(
+        const { data: sheetRow, error: sheetError } = await supabase.from("weekly_report_sheets").upsert(
           {
             workbook_id: workbookId,
             project_id: candidate.projectId,
@@ -1381,8 +1381,15 @@ export function createSupabaseWeeklyReportWorkbookStore(supabase: SupabaseClient
             error_message: sheet.errorMessage,
           },
           { onConflict: "workbook_id,category" }
-        );
+        ).select("id").single();
         if (sheetError) fail(`Falha ao gravar aba ${sheet.category}`, sheetError);
+        // R25/A23 (AUD-R25-06): a nova leitura de aba validada vira sugestão PERSISTIDA com ciclo de vida (idempotente por hash; decisões humanas não reabrem).
+        if (sheet.reviewSuggestion && sheetRow?.id) {
+          const { error: sugError } = await supabase.rpc("weekly_review_suggestion_register", {
+            p_sheet_id: sheetRow.id as string, p_hash: sheet.reviewSuggestion.hash, p_data: sheet.reviewSuggestion.data, p_diff_keys: sheet.reviewSuggestion.diffKeys,
+          });
+          if (sugError) fail(`Falha ao registrar sugestão de revisão da aba ${sheet.category}`, sugError);
+        }
       }
       // Tamanho real do arquivo (a partir do anexo) — evita depender do buffer aqui.
       const { data: attachment } = await supabase.from("email_attachments").select("file_size_bytes").eq("id", candidate.attachmentId).maybeSingle();

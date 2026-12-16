@@ -266,4 +266,28 @@ check("constante do coletor OAuth confere com o workflow e com a trava de identi
   });
 }
 
+// R13 — semântica de cores: ausência de evidência/pendência NÃO é falha; falha efetiva continua vermelha; `ok` só é true com prova.
+check("R13-1: sem aceite solicitado => AMARELO (pendente), ok=false", () => {
+  const r = one({ authorizations: [], controls: [], mailboxes: [], ingestion: null });
+  ok(r.authorization.tone === "AMARELO" && !r.authorization.ok, "esperado AMARELO: " + r.authorization.tone);
+});
+check("R13-2: consulta de aceites indisponível => CINZA_ESCURO (não verificado), nunca VERMELHO", () => {
+  const r = one({ authorizations: null });
+  ok(r.authorization.tone === "CINZA_ESCURO" && !r.authorization.ok, "esperado CINZA_ESCURO: " + r.authorization.tone);
+});
+check("R13-3: aceite recusado/revogado continua VERMELHO (falha efetiva)", () => {
+  const r = one({ authorizations: authz("RECUSADO") });
+  ok(r.authorization.tone === "VERMELHO", "esperado VERMELHO: " + r.authorization.tone);
+});
+check("R13-4: tudo comprovado => VERDE e overall VERDE", () => {
+  const r = one({ mailboxes: [mailbox({ attachments: 3, attachmentsStored: 3, attachmentsProcessed: 3 })] });
+  ok(r.authorization.tone === "VERDE" && r.overall.ok, "esperado VERDE");
+});
+check("R13-5: invariante — todo farol com ok=false tem tom diferente de VERDE e todo ok=true é VERDE", () => {
+  for (const over of [{}, { authorizations: [] }, { authorizations: null }, { controls: null }, { mailboxes: [] }, { ingestion: null }, { authorizations: authz("PENDENTE") }]) {
+    const r = one(over);
+    for (const b of [r.authorization, r.technical, r.collection, r.material, r.overall]) ok(b.ok ? b.tone === "VERDE" : b.tone && b.tone !== "VERDE", JSON.stringify([b.label, b.ok, b.tone]));
+  }
+});
+
 console.log(`\n${passed} OK, ${failed} falha(s)`); process.exit(failed ? 1 : 0);

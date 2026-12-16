@@ -7,7 +7,7 @@
 
 import { EmailSendError, type EmailProvider, type SendEmailInput, type SendEmailResult } from "./email-provider";
 import { classifySendFailure } from "./outbound-delivery";
-import { GOVERNOR_ACTIONS, ALERT_TYPE_CATALOG, admitAlertSend, parseGovernorConfig, peekAlertCapacity, releaseAdmission, releaseOrphan, type AlertGovernanceContext, type CapacityResult, type GovernorEnv, type GovernorLedger, type GovernorSuppressionReason } from "./alert-send-governor";
+import { GOVERNOR_ACTIONS, ALERT_TYPE_CATALOG, admitAlertSend, parseGovernorConfig, peekAlertCapacity, releaseAdmission, releaseOrphan, revalidateDynamicControl, type AlertGovernanceContext, type CapacityResult, type GovernorEnv, type GovernorLedger, type GovernorSuppressionReason } from "./alert-send-governor";
 
 export class AlertSendBlockedError extends EmailSendError {
   readonly reason: GovernorSuppressionReason;
@@ -115,6 +115,15 @@ export class GovernedEmailProvider implements EmailProvider {
       newId: this.options.newId ?? (() => globalThis.crypto.randomUUID()),
     });
     if (!decision.allow) throw new AlertSendBlockedError(decision.reason, decision.detail, decision.orphanAdmissionId);
+    if (config.dynamicControl) {
+      // Revalidação com relógio novo, imediatamente antes de chamar o provedor (a janela pode ter fechado/expirado desde a admissão).
+      const recheckAt = (this.options.now ?? (() => new Date()))();
+      const stop = await revalidateDynamicControl({ config, ctx: input.governance, ledger: lazy ? ledger : null, now: recheckAt, newId: this.options.newId ?? (() => globalThis.crypto.randomUUID()) }, decision.source, decision.type);
+      if (stop) {
+        const released = await releaseAdmission(decision.admissionId && lazy ? safeLedger(ledger) : null, decision, recheckAt, "CONTROL_CLOSED_BEFORE_SEND");
+        throw new AlertSendBlockedError(stop.reason, stop.detail, released ? undefined : decision.admissionId ?? undefined);
+      }
+    }
     try {
       return await inner.send(input);
     } catch (error) {

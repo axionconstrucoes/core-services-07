@@ -13,6 +13,33 @@ Substitui `ROTEIRO_RETOMADA_PILOTO_WEG.md` (que previa A2). Decisão do dono: **
 | G7 | Baseline: outbox=37, `email_reply_inbound_log`=0, `email_reply_confirmations`=0, `email_specialist_consultations`=0 | contagens gravadas | Claude |
 | G8 | Autorização **específica e por escrito do operador** para a janela de envio do caso A (§2) | mensagem no chat | operador |
 
+## 0-A. Atualização ACC-R06 (12/12/2026) — configuração da janela e estado após o PR #269
+**Este bloco é roteiro, não autorização.** Nada foi alterado na Vercel, no banco ou no GitHub para escrevê-lo.
+
+**Estado verificado em 12/12/2026 (leitura):** produção em `a4f98919` (PR #269 incorporado; correção "não reenviar sem desfecho conhecido" publicada); `ACC_ALERT_KILL_SWITCH=true`; `ACC_PILOT_SINGLE_ALERT_CASE_ID`/`_RECIPIENT_ID` e `ACC_ALERT_ENABLED_TYPES` **ausentes**; outbox 37 linhas, caso A `e91b28e3…` PENDING/0 tentativas/sem reivindicação.
+
+**Correção do roteiro (achado da REV7, confirmado no código):** hoje `ACC_ALERT_ENABLED_SOURCES=SISTEMA,SLA,ACOES,AUTORIZACAO,SSMA,EMAIL` **não inclui `RISCO`**. O envio único é do tipo `RISK_PILOT_SINGLE`, da fonte `RISCO` (`alert-send-governor.ts`): sem `RISCO` o caso A é barrado com `SOURCE_NOT_ENABLED`; e, com o Kill Switch desligado, as demais fontes ficariam liberadas. Por isso a janela precisa de configuração própria **antes** de desligar o Kill Switch:
+
+| Variável (Vercel, Production) | Janela 1 — alerta do caso A | Janela 2 — confirmação (depois do E1/E2) |
+|---|---|---|
+| `ACC_ALERT_ENABLED_SOURCES` | `RISCO` | `RISCO,EMAIL` (**decisão D1** abaixo) |
+| `ACC_ALERT_ENABLED_TYPES` | `RISK_PILOT_SINGLE` | `RISK_ACTION_CONFIRMATION,EMAIL_REPLY_CONFIRMATION` (**decisão D1**) |
+| `ACC_ALERT_MAX_PER_HOUR` / `_PER_DAY` | `1` / `1` | `2` / `2` |
+| `ACC_ALERT_CRITICAL_RESERVE_PER_HOUR` / `_PER_DAY` | `0` / `0` | `0` / `0` |
+| `ACC_ALERT_BATCH_SIZE` | `1` | `2` |
+| `ACC_ALERT_ENABLED_PROJECTS` | inalterada (`00000000-0000-4000-8000-000000000001`) | inalterada |
+| `ACC_PILOT_SINGLE_ALERT_CASE_ID` / `_RECIPIENT_ID` | caso A / Reynaldo | os mesmos, só se o workflow de confirmação exigir |
+
+Ao final de **cada** janela: restaurar os valores atuais (limites 10/h, 30/dia, lote 5, reserva 2/5, fontes sem `RISCO`), **remover** `ACC_ALERT_ENABLED_TYPES` e as duas `ACC_PILOT_SINGLE_ALERT_*`, `ACC_ALERT_KILL_SWITCH=true`, redeploy e conferir só os nomes. Guardar os valores anteriores por escrito antes de alterar (reversão).
+
+**Decisões pendentes do operador (nenhuma tomada):**
+- **D1 — confirmação de resposta.** A confirmação enviada ao responsável após E1/E2 (`EMAIL_REPLY_CONFIRMATION`, fonte `EMAIL`) é um tipo **diferente** de `RISK_ACTION_CONFIRMATION` (etapa `confirmation-send` do workflow do envio único). A proposta da REV7 para a janela 2 cita só o segundo; se `ACC_ALERT_ENABLED_TYPES` listar apenas um deles, o outro é barrado. Decidir qual(is) caminho(s) de confirmação a janela 2 deve liberar antes de qualquer E1.
+- **D2 — job 13 (`acc-replies`) já está ativo.** Uma resposta que chegue à caixa monitorada entra no pipeline mesmo fora da janela; o efeito é limitado pela allowlist e pelo Kill Switch (que barra o envio das confirmações, não o processamento). Confirmar com o operador o que é aceitável.
+- **D3 — monitoramento.** Nomear quem monitora e quem interrompe (interromper exige alterar a variável e fazer redeploy; o tempo real do redeploy não foi medido). Sem nomes, a janela não abre.
+- **D4 — linhas `FAILED/UNCERTAIN`:** o Dashboard (estágio "Envio operacional") passa a mostrar "N com resultado incerto — verificar Enviados antes de reenviar" (mudança local R06, ainda **não publicada**). Definir quem confere "Enviados" e onde registra a decisão.
+
+**Dry-run remoto (recomendação, exige autorização própria):** só depois dos portões G1–G7; Kill Switch `true`, sem armamento; esperado `DRY_RUN`, `deliveryGroup`=[Reynaldo], 0 escritas, `WOULD_RETRY` da mesma linha `e91b28e3…`; conferir depois: outbox=37, caso A PENDING/0, nenhuma linha nova. Execução verde não prova envio.
+
 ## 1. Ordem
 **A** (E1 EM ANDAMENTO c/ previsão, E2 RESOLVIDO) → **B** (E3 ENVIAR PARA) → **C** (E4 ESPECIALISTA, E5 duplicata, E7 sem identificação) → **D** (E6 remetente fora da allowlist). Um caso só avança com o anterior aprovado e o kill switch restaurado.
 

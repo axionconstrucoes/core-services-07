@@ -12,7 +12,14 @@ export interface DeliveryAlertScanResult {
   alreadyTracked: number;
   skippedNoRecipient: number;
   failed: number;
+  /** Providências abertas SEM confirmação contratual: visíveis como PENDENTE DE VALIDAÇÃO CONTRATUAL; não geram alerta nem são canceladas. */
+  pendingContractValidation: number;
+  /** Degradações conhecidas/operacionais; cobertura incompleta nunca é silenciosa. */
+  degraded: string[];
 }
+
+// Colunas/relações ausentes: incompatibilidade de schema conhecida (ambiente sem a migration), diferente de falha operacional.
+const SCHEMA_MISMATCH_CODES = new Set(["42703", "42P01", "PGRST204", "PGRST205", "PGRST200"]);
 
 function todayInSaoPaulo(now: Date): string {
   return new Date(now.getTime() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -27,7 +34,7 @@ function todayInSaoPaulo(now: Date): string {
  * Sem estado: ativar um item dentro da janela o torna devido na próxima execução.
  */
 export async function scanDeliveryAlerts(admin: SupabaseClient, now: Date): Promise<DeliveryAlertScanResult> {
-  const result: DeliveryAlertScanResult = { itemsOpen: 0, due: 0, opened: 0, alreadyTracked: 0, skippedNoRecipient: 0, failed: 0 };
+  const result: DeliveryAlertScanResult = { itemsOpen: 0, due: 0, opened: 0, alreadyTracked: 0, skippedNoRecipient: 0, failed: 0, pendingContractValidation: 0, degraded: [] };
   const today = todayInSaoPaulo(now);
 
   const { data: rows, error } = await admin
@@ -41,11 +48,21 @@ export async function scanDeliveryAlerts(admin: SupabaseClient, now: Date): Prom
   }
 
   const itemRows = (rows ?? []) as unknown as Array<DeliveryItemRow & { project_id: string }>;
+  // Antecedência (R17/R18): incompatibilidade de schema CONHECIDA (coluna ausente) = degradação registrada; qualquer outro erro = falha operacional (aborta a varredura).
+  const { data: leadRows, error: leadError } = await admin.from("project_delivery_items").select("id,lead_days").in("status", ["PENDENTE", "EM_ANDAMENTO"]);
+  if (leadError) {
+    if (SCHEMA_MISMATCH_CODES.has(leadError.code ?? "")) result.degraded.push("ANTECEDENCIA_INDISPONIVEL_SCHEMA");
+    else throw new Error("Falha operacional ao carregar as antecedências das providências.");
+  } else {
+    const lead = new Map((leadRows ?? []).map((r) => [r.id as string, r.lead_days as number | null]));
+    for (const r of itemRows) r.lead_days = lead.get(r.id) ?? null;
+  }
   result.itemsOpen = itemRows.length;
+  result.pendingContractValidation = itemRows.filter((r) => !r.applicability_confirmed).length;
   if (itemRows.length === 0) return result;
 
   const projectIds = Array.from(new Set(itemRows.map((r) => r.project_id)));
-  const [{ data: projects }, { data: admins }, { data: openFollowups }] = await Promise.all([
+  const [{ data: projects, error: projectsError }, { data: admins, error: adminsError }, { data: openFollowups, error: followupsError }] = await Promise.all([
     admin.from("projects").select("id,baseline_end_date").in("id", projectIds),
     admin
       .from("project_memberships")
@@ -61,6 +78,11 @@ export async function scanDeliveryAlerts(admin: SupabaseClient, now: Date): Prom
       .eq("status", "OPEN")
       .in("project_id", projectIds),
   ]);
+
+  // Sem projetos ou sem os acompanhamentos abertos NÃO se gera alerta (evita alerta incorreto/duplicado): falha operacional explícita.
+  if (projectsError) throw new Error("Falha operacional ao carregar os projetos da varredura.");
+  if (followupsError) throw new Error("Falha operacional ao carregar os acompanhamentos abertos (risco de duplicidade).");
+  if (adminsError) result.degraded.push("RESPONSAVEIS_INDISPONIVEIS");
 
   const endByProject = new Map((projects ?? []).map((p) => [p.id as string, p.baseline_end_date ? String(p.baseline_end_date).slice(0, 10) : null]));
   const fallbackAdminByProject = new Map<string, string>();

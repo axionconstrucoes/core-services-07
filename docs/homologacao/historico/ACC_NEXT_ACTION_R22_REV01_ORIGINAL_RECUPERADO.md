@@ -1,0 +1,4 @@
+# ACC — Próxima ação (ÚNICA; 13/12/2026, R22 REV.01)
+Candidato: tag `r22-rev01-candidato` (HEAD no manifesto de `ACC_R22_FINAL.zip`). Aguardando **auditoria final do ChatGPT** e **decisão do proprietário**.
+Decisões pendentes do proprietário: (1) autorizar push + PR (merge/deploy = autorização separada); (2) aplicar `r22/TUTORIAL_GITHUB_PROPRIETARIO.md` + logout ChatGPT (A5); (3) colar o texto OBS-R21-01..07; (4) autorizar A16/A15 se o diretório @axion.com.br entrar no escopo; (5) incluir ou não a ligação de `insurance-obligation-rules` (recomendo N2, PR separado).
+Funcional hoje: seis pilares **parciais**; diários/semanais/cronogramas **parciais** (A22/A23 não executadas); diretório+checkbox **não implementado**. Ver `docs/homologacao/r22/MATRIZ_PRONTIDAO_FUNCIONAL.md`.

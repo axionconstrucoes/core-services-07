@@ -1502,6 +1502,24 @@ export const PLANEJAMENTO_HELP: FeatureHelpDefinition[] = [
     humanReview: "A aplicabilidade de cada item precisa ser confirmada por uma pessoa.",
   }),
   def({
+    id: "planejamento.providencias.referencia-entrega",
+    kind: "field",
+    title: "Referência da data de entrega",
+    shortDescription: "Data de entrega usada para calcular as datas-limite, separada do planejamento.",
+    description:
+      "Mostra a data de entrega que as antecedências usam e sua origem: CONTRATUAL (definida com fundamento e motivo) ou do PLANEJAMENTO. Antecipar o planejamento recalcula as datas-limite automaticamente. ADIAR o planejamento não desloca nenhuma obrigação: fica pendente até alguém confirmar o adiamento com motivo. Toda mudança fica registrada com autor, fundamento e motivo.",
+    permissions: "GESTOR ou ADMINISTRADOR para alterar; demais perfis apenas consultam.",
+  }),
+  def({
+    id: "planejamento.providencias.antecedencia",
+    kind: "field",
+    title: "Antecedência do procedimento de entrega",
+    shortDescription: "Dias corridos antes da data de entrega em que o procedimento contratual precisa estar cumprido.",
+    description:
+      "Número inteiro de dias CORRIDOS (inclui sábados, domingos e feriados) antes da data de entrega do projeto. A data-limite é calculada automaticamente (data de entrega − antecedência) e recalculada quando a data de entrega muda; cada alteração fica no histórico com autor e motivo. Campo vazio significa antecedência NÃO configurada (diferente de zero; zero significa a própria data de entrega). Só procedimentos exigidos pelo contrato (aplicabilidade confirmada) aparecem aqui. Data-limite vencida sem comprovação gera alerta CRÍTICO preventivo, que ainda não é violação contratual.",
+    permissions: "GESTOR ou ADMINISTRADOR para alterar; demais perfis apenas consultam.",
+  }),
+  def({
     id: "planejamento.providencias.nova-providencia",
     kind: "admin-action",
     title: "Nova providência da obra",

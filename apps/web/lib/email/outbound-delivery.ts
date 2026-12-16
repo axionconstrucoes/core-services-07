@@ -120,7 +120,7 @@ export const FAILURE_CLASS_NOTES: Record<PersistedFailureClass, string> = {
 export const GOVERNOR_BLOCKS_KEY = "governorBlocks";
 
 /** Motivos que provam "não saiu". DUPLICATE fica de fora: indica outra admissão da mesma chave (entrega possível). */
-const PRE_PROVIDER_BLOCK_REASONS: ReadonlySet<string> = new Set(["INVALID_CONFIG", "KILL_SWITCH", "NO_GOVERNANCE_CONTEXT", "TYPE_UNKNOWN", "SOURCE_NOT_ENABLED", "TYPE_NOT_ENABLED", "PROJECT_NOT_ENABLED", "PRODUCTION_REQUIRES_ALLOWLIST_AND_LIMIT", "NO_PROJECT_CONTEXT", "LEDGER_UNAVAILABLE", "HOURLY_LIMIT", "DAILY_LIMIT"]);
+const PRE_PROVIDER_BLOCK_REASONS: ReadonlySet<string> = new Set(["INVALID_CONFIG", "KILL_SWITCH", "NO_GOVERNANCE_CONTEXT", "TYPE_UNKNOWN", "SOURCE_NOT_ENABLED", "TYPE_NOT_ENABLED", "PROJECT_NOT_ENABLED", "PRODUCTION_REQUIRES_ALLOWLIST_AND_LIMIT", "NO_PROJECT_CONTEXT", "LEDGER_UNAVAILABLE", "DYNAMIC_CONTROL_BLOCKED", "DYNAMIC_CONTROL_UNAVAILABLE", "HOURLY_LIMIT", "DAILY_LIMIT"]);
 
 type GovernorBlock = { attempt?: unknown; reason?: unknown; at?: unknown; admissionId?: unknown };
 const blocksOf = (payload: Record<string, unknown> | null | undefined): GovernorBlock[] => (Array.isArray(payload?.[GOVERNOR_BLOCKS_KEY]) ? (payload[GOVERNOR_BLOCKS_KEY] as GovernorBlock[]) : []);

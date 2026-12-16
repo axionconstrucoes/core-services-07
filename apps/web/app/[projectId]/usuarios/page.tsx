@@ -11,6 +11,8 @@ import { getAddableProfiles } from "@/lib/users/addable-profiles";
 import { buildParticipantRows, resolveEligibleSlaPeople } from "@/lib/users/participant-selection";
 import type { MembershipArea } from "@axion/types";
 import { ManageMembersPanel } from "@/components/users/manage-members-panel";
+import { DirectoryImportPanel } from "@/components/users/directory-import-panel";
+import { loadDirectory } from "@/lib/directory/load-directory";
 import { MemberRowActions } from "@/components/users/member-row-actions";
 import { MemberWhatsappForm } from "@/components/users/member-whatsapp-form";
 import { MemberSourceBeacons } from "@/components/users/member-source-beacons";
@@ -87,6 +89,19 @@ export default async function UsuariosPage({ params }: { params: Promise<{ proje
   const currentUserId = authData.data.user?.id ?? null;
   const projectLabel = project ? `${project.code} — ${project.name}` : "";
   const addable = canManage ? await getAddableProfiles(projectId) : { available: false, candidates: [] };
+  // R25/A16: diretório corporativo (espelho local). Só administradores; a lista vazia/ausente/erro é EXPLICADA (nunca "sem colaboradores").
+  const staged = canManage
+    ? (((await supabase.from("workspace_directory_staged").select("id, email, name, proposed_area, proposed_permission").eq("project_id", projectId).eq("status", "PREPARADO").order("staged_at")).data ?? []) as Array<{ id: string; email: string; name: string; proposed_area: string | null; proposed_permission: string }>)
+        .map((r) => ({ id: r.id, email: r.email, name: r.name, area: r.proposed_area, permission: r.proposed_permission }))
+    : [];
+  const directoryLoad = canManage
+    ? await (async () => {
+        const { data: profRows } = await supabase.from("profiles").select("id, email");
+        const profiles = ((profRows ?? []) as Array<{ id: string; email: string | null }>).filter((p) => !!p.email).map((p) => ({ id: p.id, email: p.email as string }));
+        const linked = new Set(members.map((m) => m.userId));
+        return loadDirectory(supabase, { domain: "axion.com.br", profiles, projectLinked: linked });
+      })()
+    : null;
   const participantRows = buildParticipantRows(projectId, members, invitations, addable.candidates);
   const pendingInvitations = invitations.filter((invitation) => invitation.status === "PENDING");
   // Elegibilidade da Matriz: SOMENTE participantes ativos + convites pendentes DESTE projeto.
@@ -108,6 +123,18 @@ export default async function UsuariosPage({ params }: { params: Promise<{ proje
       {allProjects.length > 1 ? <ProjectSourceSelector currentProjectId={projectId} projects={allProjects.map((item) => ({ id: item.id, label: `${item.code} — ${item.name}` }))} /> : null}
 
       {canManage ? <ManageMembersPanel projectId={projectId} projectLabel={projectLabel} /> : null}
+
+      {directoryLoad ? (
+        <DirectoryImportPanel
+          projectId={projectId}
+          staged={staged}
+          status={directoryLoad.status}
+          message={directoryLoad.message}
+          lastSyncAt={directoryLoad.lastSyncAt}
+          source={directoryLoad.source}
+          rows={(directoryLoad.report?.rows ?? []).map((r) => ({ email: r.email, name: r.name, department: r.department ?? null, title: r.title ?? null, state: r.state, suspended: r.suspendedInDirectory, domainOk: r.domainOk, conflict: r.conflict?.kind ?? null }))}
+        />
+      ) : null}
 
       {canManage ? (
         <ProjectParticipantsPanel

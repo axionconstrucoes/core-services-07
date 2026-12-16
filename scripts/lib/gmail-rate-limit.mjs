@@ -40,6 +40,9 @@ export const GMAIL_RETRY_CONFIG = Object.freeze({
   ],
 });
 
+import { randomUUID } from "node:crypto";
+import { GMAIL_RECOVERY_POLICY_VERSION, RECONNECT_REQUEST_ACTION, authProbeDelayMs, decideGmailRecovery, pickCanonicalRequest } from "./gmail-incident-policy.mjs";
+
 export const MAILBOX_STATES = Object.freeze({
   OPERACIONAL: "OPERACIONAL",
   LIMITADO_TEMPORARIAMENTE: "LIMITADO_TEMPORARIAMENTE",
@@ -236,6 +239,7 @@ export async function readMailboxState({ supabase, projectId, mailbox, now = new
     lastFailureKind: kind,
     lastHttpStatus: detail.httpStatus ?? null,
     lastReason: Array.isArray(detail.reasons) ? detail.reasons.join(",") : null,
+    credentialFingerprint: typeof detail.credentialFingerprint === "string" ? detail.credentialFingerprint : null,
     scope: latest.entity_id,
   };
 }
@@ -277,12 +281,26 @@ export async function updateIntegrationCard({ supabase, projectId, status, messa
  * Cota compartilhada do projeto Google grava no escopo "*" (vale para todas as caixas); as demais, só nesta caixa.
  */
 export async function recordMailboxFailure({
-  supabase, projectId, mailbox, error, operation, now = new Date(), random = Math.random, previous = null,
+  supabase, projectId, mailbox, error, operation, now = new Date(), random = Math.random, previous = null, credentialFingerprint = null,
 }) {
   const kind = classifyGmailError(error);
   const prior = previous ?? (await readMailboxState({ supabase, projectId, mailbox, now }));
   const consecutiveFailures = (prior?.consecutiveFailures ?? 0) + 1;
-  const { nextAttemptAt, googleRetryAfter: google } = computeNextAttempt(error, { now, consecutiveFailures, random });
+  const computed = computeNextAttempt(error, { now, consecutiveFailures, random });
+  const google = computed.googleRetryAfter;
+  // Política R07: credencial revogada (AUTH) não se recupera sozinha — isola a caixa e sonda de forma espaçada e limitada
+  // (6 h, 12 h, 24 h), em vez de a cada 15 min; o pedido de reconexão é registrado uma única vez por incidente.
+  const recovery = decideGmailRecovery({
+    kind,
+    consecutiveFailures,
+    priorKind: prior?.consecutiveFailures > 0 ? (prior.lastFailureKind ?? null) : null,
+    // Reconexão que NÃO resolveu: a credencial mudou desde a falha anterior e o Gmail recusou de novo => novo pedido (uma vez).
+    credentialChanged: Boolean(credentialFingerprint && prior?.credentialFingerprint && credentialFingerprint !== prior.credentialFingerprint),
+  });
+  const nextAttemptAt =
+    kind === "AUTH"
+      ? new Date(now.getTime() + authProbeDelayMs(consecutiveFailures, random))
+      : computed.nextAttemptAt;
   const state =
     kind === "AUTH" ? MAILBOX_STATES.FALHA_AUTENTICACAO
       : kind === "PERMISSION" || kind === "OTHER" ? MAILBOX_STATES.FALHA_OPERACIONAL
@@ -300,6 +318,9 @@ export async function recordMailboxFailure({
     // Compatibilidade com leitores da primeira versão.
     retryAfter: nextAttemptAt.toISOString(),
     consecutiveFailures,
+    policyVersion: GMAIL_RECOVERY_POLICY_VERSION,
+    credentialFingerprint: credentialFingerprint ?? null,
+    reconnectRequested: recovery.requestReconnect || (kind === "AUTH" && prior?.lastFailureKind === "AUTH"),
     note: "Nenhuma chamada ao Google ate nextAttemptAt. Cursores, mensagens, anexos e autorizacoes preservados.",
   };
   const { error: insertError } = await supabase.from("audit_log_entries").insert({
@@ -313,6 +334,42 @@ export async function recordMailboxFailure({
     detail: JSON.stringify(detail),
   });
   if (insertError) throw new Error(`Falha ao registrar o estado da caixa Gmail: ${insertError.message}`);
+  let reconnectCanonical = false;
+  if (recovery.requestReconnect) {
+    // Event Ledger: UMA solicitação de reconexão por incidente (as sondas seguintes só atualizam o estado da caixa).
+    // Execuções CONCORRENTES podem inserir mais de uma: o pedido canônico é o mais antigo (append-only: nada é apagado) e só quem
+    // inseriu o canônico notifica.
+    const requestId = randomUUID();
+    const { error: requestError } = await supabase.from("audit_log_entries").insert({
+      project_id: projectId,
+      actor_type: "SYSTEM",
+      actor_user_id: null,
+      actor_label: null,
+      action: RECONNECT_REQUEST_ACTION,
+      entity_type: RATE_LIMIT_ENTITY_TYPE,
+      entity_id: mailbox,
+      detail: JSON.stringify({ requestId, credentialFingerprint: credentialFingerprint ?? null, kind, policyVersion: GMAIL_RECOVERY_POLICY_VERSION, reason: recovery.reason, nextProbeAt: nextAttemptAt.toISOString(), note: "A caixa precisa ser reautorizada pelo titular. Sem retentativa automática antes de nextProbeAt (exceto após reconexão detectada)." }),
+    });
+    if (requestError) throw new Error(`Falha ao registrar a solicitação de reconexão: ${requestError.message}`);
+    reconnectCanonical = true;
+    try {
+      const since = prior?.lastRecoveredAt ?? "1970-01-01T00:00:00.000Z";
+      const { data: reqRows, error: readError } = await supabase.from("audit_log_entries")
+        .select("detail,created_at").eq("project_id", projectId).eq("entity_type", RATE_LIMIT_ENTITY_TYPE).eq("entity_id", mailbox)
+        .eq("action", RECONNECT_REQUEST_ACTION).gte("created_at", since).order("created_at", { ascending: true }).limit(50);
+      if (!readError && Array.isArray(reqRows)) {
+        // A disputa é entre pedidos da MESMA credencial: uma credencial nova (reconexão que falhou) abre uma nova disputa.
+        const canonical = pickCanonicalRequest(reqRows
+          .map((r) => ({ d: parseDetail(r.detail), createdAt: r.created_at }))
+          .filter((r) => (r.d?.credentialFingerprint ?? null) === (credentialFingerprint ?? null))
+          .map((r) => ({ requestId: r.d?.requestId, createdAt: r.createdAt })));
+        // Sem o canônico legível, mantém true (notificar uma vez é melhor que nunca); com ele, só o dono notifica.
+        if (canonical) reconnectCanonical = canonical.requestId === requestId;
+      }
+    } catch {
+      // leitura best-effort
+    }
+  }
 
   const message = DASHBOARD_MESSAGES[kind] ?? DASHBOARD_MESSAGES.OTHER;
   try {
@@ -330,7 +387,7 @@ export async function recordMailboxFailure({
   } catch (cardError) {
     console.error(`::warning::${cardError.message}`);
   }
-  return { ...detail, nextAttemptAt };
+  return { ...detail, nextAttemptAt, reconnectCanonical };
 }
 
 /** Compatibilidade: grava a falha e devolve só o horário da próxima tentativa. */

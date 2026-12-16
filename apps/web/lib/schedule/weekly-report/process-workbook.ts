@@ -7,12 +7,14 @@
 // valores validados por humano (HUMAN_VALIDATED) são preservados e só
 // as métricas são recalculadas.
 
+import { createHash } from "node:crypto";
 import type { MppFactsForCrossCheck } from "../s-curve/analyze-s-curve";
 import type { ScheduleRiskThreshold } from "../weekly-ingestion/types";
 import { analyzeBaselineSheet, analyzeCurvaSSheet, analyzeFinancialSheet, analyzeHistogramSheet, analyzeSsmaSheet, routeSheetToExpert, toBrasiliaDate, type FinancialAnalysisContext, type FinancialPreviousVersion, type OfficialBaselineFacts } from "./analyze-sheets";
 import { resolveReportReference } from "./report-reference";
 import { extractBaselineSheet, extractCurvaSFromBaselineGrid, extractCurvaSSheet, extractFinancialSheet, extractHistogramSheet, extractSsmaSheet } from "./extract-sheets";
 import { identifyWeeklyReportSheets } from "./identify-sheets";
+import { buildSheetCoverage } from "./sheet-coverage";
 import type {
   BaselineSheetData,
   CurvaSSheetData,
@@ -69,6 +71,28 @@ function emptySheet(category: WeeklyReportSheetCategory, fileName: string): Extr
   };
 }
 
+function stableJson(v: unknown): string {
+  return JSON.stringify(v, (_k, val) => (val && typeof val === "object" && !Array.isArray(val) ? Object.fromEntries(Object.entries(val as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b))) : val));
+}
+function diffKeys(a: unknown, b: unknown): string[] {
+  const x = (a ?? {}) as Record<string, unknown>, y = (b ?? {}) as Record<string, unknown>;
+  return [...new Set([...Object.keys(x), ...Object.keys(y)])].filter((k) => stableJson(x[k]) !== stableJson(y[k])).sort();
+}
+/** Extração de UMA categoria (com o fallback institucional da CURVA S na LINHA DE BASE). */
+function extractCategory(category: WeeklyReportSheetCategory, grid: SheetGrid, fileName: string, gridByName: Map<string, SheetGrid>) {
+  const extraction =
+    category === "CURVA_S" ? extractCurvaSSheet(grid, fileName)
+    : category === "LINHA_BASE" ? extractBaselineSheet(grid, fileName)
+    : category === "FINANCEIRO" ? extractFinancialSheet(grid, fileName)
+    : category === "HISTOGRAMA" ? extractHistogramSheet(grid, fileName)
+    : extractSsmaSheet(grid, fileName);
+  if (!extraction && category === "CURVA_S") {
+    const baselineGrid = [...gridByName.values()].find((candidate) => /linha\s*de\s*base|baseline/i.test(candidate.name)) ?? null;
+    if (baselineGrid) return extractCurvaSFromBaselineGrid(baselineGrid, fileName);
+  }
+  return extraction;
+}
+
 export function processWorkbookGrids(input: { grids: SheetGrid[]; safety: WorkbookSafetyReport; sheetIndex: WorkbookSheetIndexEntry[] }, context: WorkbookProcessingContext): WeeklyReportWorkbookResult {
   const { grids, safety, sheetIndex } = input;
   const matches = identifyWeeklyReportSheets(sheetIndex);
@@ -94,6 +118,18 @@ export function processWorkbookGrids(input: { grids: SheetGrid[]; safety: Workbo
       sheet.confidence = 1;
       sheet.alerts = [];
       sheet.extractionMethod = "human-validated-values";
+      // R25 / AUD-R24: a decisão humana é PRESERVADA, mas a nova leitura do arquivo não é descartada em silêncio: se a aba validada existir e a
+      // extração nova diferir do valor validado, registra SUGESTÃO PENDENTE (alerta) para revisão. Nunca altera `data` validado.
+      const validatedGrid = human.sheetName ? gridByName.get(human.sheetName) : undefined;
+      if (validatedGrid) {
+        try {
+          const fresh = extractCategory(category, validatedGrid, context.fileName, gridByName);
+          if (fresh) sheet.reviewSuggestion = { hash: createHash("sha256").update(stableJson(fresh.data)).digest("hex"), data: fresh.data, diffKeys: diffKeys(human.data, fresh.data) };
+          if (fresh && stableJson(fresh.data) !== stableJson(human.data)) {
+            sheet.alerts.push({ code: "REVIEW_SUGGESTION_PENDING", severity: "WARNING", detail: `Nova leitura da aba "${validatedGrid.name}" difere do valor VALIDADO por humano (diferença em: ${diffKeys(human.data, fresh.data).join(", ") || "estrutura"}). O valor validado foi mantido; a sugestão aguarda decisão humana (aceitar/rejeitar).` });
+          }
+        } catch { /* leitura nova falhou: a validação humana segue valendo */ }
+      }
       raw[category] = { sheet, data: human.data };
       sheets.push(sheet);
       continue;
@@ -269,6 +305,10 @@ export function processWorkbookGrids(input: { grids: SheetGrid[]; safety: Workbo
   const needsHuman = sheets.some((sheet) => sheet.status === "AMBIGUOUS_SHEET" || sheet.status === "PENDING_HUMAN_REVIEW");
   const status: WeeklyReportWorkbookResult["status"] = extractedCount === sheets.length ? "EXTRACTED" : needsHuman ? "PENDING_HUMAN_REVIEW" : extractedCount > 0 ? "PARTIAL" : "PENDING_HUMAN_REVIEW";
 
+  // R16: disposição de TODAS as abas (inclusive ocultas). Não substitui o status por categoria; é evidência adicional em summary.
+  const limitations = [safety.macrosDetected ? "macros detectadas e NUNCA executadas" : null, safety.externalLinksDetected ? "links externos detectados e não seguidos" : null, safety.dataConnectionsDetected ? "conexões de dados detectadas e não executadas" : null].filter((x): x is string => !!x);
+  const coverage = buildSheetCoverage(sheetIndex, sheets, { workbookLimitations: limitations });
+
   return {
     status,
     detectedFormat: safety.detectedFormat,
@@ -280,6 +320,7 @@ export function processWorkbookGrids(input: { grids: SheetGrid[]; safety: Workbo
       missing: sheets.filter((sheet) => sheet.status === "MISSING_SHEET").map((sheet) => sheet.category),
       ambiguous: sheets.filter((sheet) => sheet.status === "AMBIGUOUS_SHEET").map((sheet) => sheet.category),
       experts: Object.fromEntries(sheets.map((sheet) => [sheet.category, sheet.expertId])),
+      sheetCoverage: { integral: coverage.integral, counts: coverage.counts, sheets: coverage.rows.map((r) => ({ index: r.index, name: r.name, hidden: r.hidden, rowCount: r.rowCount, category: r.category, disposition: r.disposition, note: r.note })) },
       consolidator: "ceo",
       curvaS: raw.CURVA_S?.sheet.metrics ? { deviationPp: (raw.CURVA_S.sheet.metrics as { deviationPp: number | null }).deviationPp, risk: raw.CURVA_S.sheet.riskClassification } : null,
     },

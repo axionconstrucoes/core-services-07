@@ -29,6 +29,8 @@ import { getConstrumanagerVersionTransitions } from "@/lib/integrations/construm
 import { getDiarioDeObraMonitoringOverview } from "@/lib/integrations/diario-de-obra/get-monitoring-overview";
 import { getDiarioDeObraClimateKpiOverview } from "@/lib/integrations/diario-de-obra/get-climate-kpi-overview";
 import { getUserIntegrationEvidence } from "@/lib/integrations/get-user-integration-evidence";
+import { HealthCenterPanel } from "@/components/integrations/health-center-panel";
+import { getHealthCenter } from "@/lib/health/get-health-center";
 import { buildSharedSourceRows, buildUserSourceRows } from "@/lib/integrations/user-integration-matrix";
 
 export const metadata: Metadata = { title: "Integrações" };
@@ -41,6 +43,7 @@ export default async function IntegracoesPage({
   const { projectId } = await params;
   await requireProjectAdminPage(projectId); // aba só para administradores (o menu também a oculta)
 
+  const health = await getHealthCenter(projectId);
   const supabase = await createSupabaseServerClient();
   const sources = getSourceDefinitions();
 
@@ -84,6 +87,8 @@ export default async function IntegracoesPage({
         </div>
         <FeatureInfo helpId="integracoes.integracoes.pagina" className="mt-1.5" />
       </div>
+
+      <HealthCenterPanel overall={health.overall} components={health.components} />
 
       <Card>
         <CardHeader>

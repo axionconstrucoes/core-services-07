@@ -179,7 +179,8 @@
       "migrations": [
         "20261217100000_sla_committed_deadline",
         "20261218100000_replies_jobs",
-        "20261219100000_contract_alert_batch_partial"
+        "20261219100000_contract_alert_batch_partial",
+        "20261220100000_delivery_lead_days", "20261221100000_insurance_requirements", "20261221110000_email_signal_six_pillars", "20261221120000_workspace_directory", "20261221130000_directory_staging", "20261221131000_weekly_review_suggestions", "20261221132000_insurance_requirement_write_paths"
       ]
     }
   ],

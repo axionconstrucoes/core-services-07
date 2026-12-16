@@ -3,6 +3,7 @@
 // de PGlite. Escreve só com o cliente service_role criado no servidor (get-email-provider.ts); nunca no frontend.
 
 import { GOVERNOR_ACTIONS, type GovernorLedger, type GovernorLedgerEntry } from "./alert-send-governor";
+import { CONTROL_ACTION, CONTROL_ENTITY_TYPE, CONTROL_ROW_CAP, type ControlRow } from "./alert-send-control";
 
 export const GOVERNOR_ENTITY_TYPE = "ALERT_SEND";
 export const GOVERNOR_SUPPRESSED_ENTITY_TYPE = "ALERT_SEND_SUPPRESSED";
@@ -19,6 +20,7 @@ interface SelectBuilder extends PromiseLike<QueryResult<LedgerRow>> {
   in(column: string, values: string[]): SelectBuilder;
   gte(column: string, value: string): SelectBuilder;
   like(column: string, pattern: string): SelectBuilder;
+  order(column: string, options?: { ascending?: boolean }): SelectBuilder;
   limit(n: number): SelectBuilder;
 }
 export interface GovernorDbClient {
@@ -32,6 +34,7 @@ interface LedgerRow {
   action: string;
   entity_id: string;
   occurred_at?: string | Date;
+  detail?: unknown;
 }
 
 function netAdmissionRows(rows: LedgerRow[]): LedgerRow[] {
@@ -72,6 +75,19 @@ export function createSupabaseGovernorLedger(client: GovernorDbClient): Governor
     async hasNetAdmissionForKey(keyHash, sinceIso) {
       return netAdmissionRows(await fetchRows(sinceIso, keyHash)).length > 0;
     },
+    async readControlRows(projectId, sinceIso) {
+      const { data, error } = await client
+        .from("audit_log_entries")
+        .select("action, entity_id, occurred_at, detail")
+        .eq("entity_type", CONTROL_ENTITY_TYPE)
+        .eq("action", CONTROL_ACTION)
+        .eq("project_id", projectId)
+        .gte("occurred_at", sinceIso)
+        .order("occurred_at", { ascending: false })
+        .limit(CONTROL_ROW_CAP + 1);
+      if (error || !data) throw new Error("governor control read failed");
+      return data.map((r): ControlRow => ({ entityId: r.entity_id, occurredAt: new Date(r.occurred_at ?? 0).toISOString(), detail: r.detail }));
+    },
     async record(entry: GovernorLedgerEntry) {
       const { error } = await client.from("audit_log_entries").insert({
         project_id: entry.projectId,
@@ -79,7 +95,7 @@ export function createSupabaseGovernorLedger(client: GovernorDbClient): Governor
         actor_user_id: null,
         actor_label: null,
         action: entry.action,
-        entity_type: entry.action === GOVERNOR_ACTIONS.SUPPRESSED || entry.action === GOVERNOR_ACTIONS.DEFERRED ? GOVERNOR_SUPPRESSED_ENTITY_TYPE : GOVERNOR_ENTITY_TYPE,
+        entity_type: entry.action === GOVERNOR_ACTIONS.CONTROL ? CONTROL_ENTITY_TYPE : entry.action === GOVERNOR_ACTIONS.SUPPRESSED || entry.action === GOVERNOR_ACTIONS.DEFERRED ? GOVERNOR_SUPPRESSED_ENTITY_TYPE : GOVERNOR_ENTITY_TYPE,
         entity_id: entry.entityId,
         detail: JSON.stringify(entry.detail),
       });

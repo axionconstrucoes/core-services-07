@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 import { DeliveryAdminControls } from "@/components/delivery/delivery-admin-controls";
+import { ProcedimentosEntregaTable } from "@/components/delivery/procedimentos-entrega-table";
 import { DeliveryItemsTable } from "@/components/delivery/delivery-items-table";
 import { EmptyState } from "@/components/shared/empty-state";
 import { FeatureInfo } from "@/components/shared/feature-info";
@@ -59,6 +60,7 @@ export default async function ProvidenciasPage({ params }: { params: Promise<{ p
       ) : (
         <>
           {overview.canEdit ? <DeliveryAdminControls projectId={projectId} hasItems={overview.items.length > 0} /> : null}
+          {overview.items.length > 0 ? <ProcedimentosEntregaTable projectId={projectId} items={overview.items} members={overview.members} today={todayDay()} canEdit={overview.canEdit} leadDaysAvailable={overview.leadDaysAvailable} reference={overview.reference} /> : null}
           {overview.items.length === 0 ? (
             <EmptyState message="Nenhuma providência cadastrada. Cadastre o checklist inicial ou adicione providências específicas da obra." />
           ) : (

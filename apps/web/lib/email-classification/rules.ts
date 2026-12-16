@@ -47,6 +47,12 @@ export const SIGNAL_RULES: readonly SignalRule[] = [
     all: [/\b(defeito|defeituos|nao conformidade|nao conforme|fissura|trinca|infiltracao|vazamento|retrabalho|reprovad|patologia|rejeitad[oa] (pela|pelo)|fora (de|do) (especificacao|padrao|projeto))/] },
   { id: "q-montagem", pillar: "QUALIDADE", kind: "QUALIDADE_MONTAGEM", summary: "Indício de falha de montagem/instalação.",
     all: [/\b(montagem|instalacao)\b/, /\b(incorret|errad|falha|defeit|desalinh|fora de prumo|mal executad)/] },
+  // ---- SEGUROS (R25) — indício de pendência/irregularidade de seguro ou garantia; NÃO prova inexistência de apólice ----
+  { id: "sg-pendencia-apolice", pillar: "SEGUROS", kind: "SEGURO_PENDENCIA_APOLICE", summary: "Indício de pendência/irregularidade de apólice, endosso ou seguro-garantia (não comprovado).",
+    all: [/\b(apolice|apolices|seguro|seguros|endosso|seguradora|seguro[- ]garantia)\b/, /\b(vencid|vencer|vencimento|cancelad|cancelamento|renov|nao (foi |foram )?(emitid|apresentad|enviad|recebid)|pendente|pendencia|ausente|insuficiente|sem cobertura|recusad|negad)/] },
+  // ---- PROCEDIMENTOS DE ENTREGA (R25) — indício de pendência/atraso de procedimento de entrega; NÃO é violação comprovada ----
+  { id: "e-procedimento-pendente", pillar: "PROCEDIMENTOS_ENTREGA", kind: "ENTREGA_PROCEDIMENTO_PENDENTE", summary: "Indício de pendência/atraso de procedimento de entrega (AVCB, habite-se, as built, comissionamento etc.).",
+    all: [/\b(avcb|clcb|habite[- ]se|data ?book|as ?built|comissionamento|recebimento (provisorio|definitivo)|punch ?list|termo de (entrega|recebimento)|licenca de operacao|ligacao definitiva|energizacao)/, /\b(pendente|pendencia|atras|nao (foi |foram )?(emitid|aprovad|obtid|entregue|entregues|concluid)|aguardando|vencid|reprovad|exigencia|prazo)/] },
   // ---- JURÍDICO ----
   { id: "j-descumprimento", pillar: "JURIDICO", kind: "DESCUMPRIMENTO_INDICIO", summary: "Indício de descumprimento contratual alegado (não comprovado).",
     all: [/\b(descumpr|inadimpl|violacao contratual|quebra de contrato|rescisao|multa contratual|penalidades?|notificacao extrajudicial|inexecucao)/] },

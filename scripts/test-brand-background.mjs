@@ -25,6 +25,13 @@ function absolutePath(relativePath) {
   return path.join(repoRoot, relativePath);
 }
 
+
+// --- R25 REV.06 / N18: equivalência token antigo → token atual (tema escuro aprovado de 04/11/2026, commit f29da497). ---
+// Cada verificação abaixo mantém a INTENÇÃO original e a torna mais estrita (mede cor/contraste, não só nome de classe).
+const lum = (hex) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+const cssVar = (css, name) => { const m = css.match(new RegExp("--" + name + ":\\s*(#[0-9a-fA-F]{6})\\b")); return m ? m[1] : null; };
+
 let passed = 0;
 let failed = 0;
 
@@ -205,8 +212,12 @@ check("/projetos: logo oficial ACC continua presente", () => {
   assert(projetosPageSource.includes("/branding/acc-logo.png"), "logo oficial não encontrado em /projetos");
 });
 
-check("/projetos: painel de conteúdo mantém fundo opaco/translúcido adequado — cartões e cabeçalho não ficam direto sobre o bordô", () => {
-  assert(/bg-card/.test(projetosPageSource), "deveria haver um painel com bg-card envolvendo o conteúdo");
+check("/projetos: conteúdo NÃO fica direto sobre o fundo institucional — cartões de projeto em fundo opaco azul aprovado, texto branco com contraste >= 4,5:1 (equivalente estrito de 'painel bg-card')", () => {
+  const m = projetosPageSource.match(/<Card className="[^"]*bg-\[(#[0-9a-fA-F]{6})\][^"]*text-white[^"]*"/);
+  assert(m, "cartão de projeto deveria ter fundo opaco hexadecimal (bg-[#RRGGBB], sem transparência) e text-white");
+  const ratio = contrast(m[1], "#ffffff");
+  assert(ratio >= 4.5, `contraste texto branco sobre ${m[1]} = ${ratio.toFixed(2)}:1 (mín. 4,5:1)`);
+  assert(/bg-white\/70/.test(projetosPageSource), "estado vazio deveria manter o painel translúcido bg-white/70 sobre o fundo institucional");
 });
 
 check("/projetos: botão de saída (logout) e lista de projetos continuam presentes", () => {
@@ -296,14 +307,22 @@ check("[projectId]/layout.tsx: <main> usa bg-gray-100 (equivalente a #f3f4f6), a
   assert(/\bbg-gray-100\b/.test(mainMatch[0]), `<main> deveria usar bg-gray-100: "${mainMatch[0]}"`);
 });
 
-check("TopBar (cabeçalho) continua bg-white — não afetado pelo cinza do <main>", () => {
+check("TopBar (cabeçalho) mantém fundo próprio OPACO (tema escuro aprovado: --surface-topbar) — não herda o cinza do <main> (equivalente estrito de 'bg-white explícito')", () => {
   const topBarSource = readSource("apps/web/components/layout/top-bar.tsx");
-  assert(/\bbg-white\b/.test(topBarSource), "TopBar deveria continuar com bg-white explícito");
+  assert(/<header[^>]*className="[^"]*bg-\[var\(--surface-topbar\)\]/.test(topBarSource), "TopBar deveria declarar bg-[var(--surface-topbar)] explicitamente no <header>");
+  const hex = cssVar(globalsCss, "surface-topbar");
+  assert(hex, "--surface-topbar deveria ser uma cor sólida #RRGGBB (opaca) em globals.css");
+  assert(contrast(hex, "#f3f4f6") >= 5, `--surface-topbar ${hex} deveria ser nitidamente distinta do cinza do <main> (#f3f4f6): ${contrast(hex, "#f3f4f6").toFixed(2)}:1`);
+  assert(contrast(hex, "#ffffff") >= 4.5, `texto branco sobre ${hex} deveria ter >= 4,5:1`);
 });
 
-check("AppSidebar continua bg-brand-sidebar (bordô) — não afetado pelo cinza do <main>", () => {
+check("AppSidebar continua VINHO: usa .acc-sidebar-grid, cujo background-color é var(--brand-sidebar) — o MESMO token que a utilidade bg-brand-sidebar aplicava (equivalente exato)", () => {
   const sidebarSource = readSource("apps/web/components/layout/app-sidebar.tsx");
-  assert(/\bbg-brand-sidebar\b/.test(sidebarSource), "AppSidebar deveria continuar com bg-brand-sidebar explícito");
+  assert(/<aside[\s\S]{0,200}acc-sidebar-grid/.test(sidebarSource), "<aside> da AppSidebar deveria usar a classe acc-sidebar-grid");
+  assert(/\.acc-sidebar-grid\s*\{[^}]*background-color:\s*var\(--brand-sidebar\)/.test(globalsCss), ".acc-sidebar-grid deveria definir background-color: var(--brand-sidebar)");
+  assert(/--brand-sidebar:\s*oklch\(0\.396 0\.141 25\.723\)/.test(globalsCss), "--brand-sidebar deveria seguir o vinho institucional oklch(0.396 0.141 25.723)");
+  assert(/--color-brand-sidebar:\s*var\(--brand-sidebar\)/.test(globalsCss), "o utilitário bg-brand-sidebar deveria continuar mapeado ao mesmo token");
+  assert(/text-brand-sidebar-foreground/.test(sidebarSource), "texto da sidebar deveria seguir o token de primeiro plano da marca");
 });
 
 check("Card (cartões) continua bg-card (branco) — não foi tocado por esta mudança", () => {

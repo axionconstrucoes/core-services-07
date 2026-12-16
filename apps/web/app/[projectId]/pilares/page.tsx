@@ -1,3 +1,4 @@
+import { getPillarProcessStates } from "@/lib/pilares/process-state";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -6,8 +7,13 @@ import { FeatureInfo } from "@/components/shared/feature-info";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { getPillarsDashboard } from "@/lib/pilares/data";
+import { ConceitoBase } from "@/components/conceito-base/conceito-base";
+import { CONCEITO_PILLARS, toConceitoCriticality } from "@/components/conceito-base/conceito-base-model";
+import { getConceitoLevels } from "@/lib/pilares/conceito-levels-data";
+import { levelToConceito } from "@/lib/pilares/insurance-delivery-levels";
 import {
   NO_DATA_LABEL,
+  pillarBadgeState,
   PILLAR_LABELS,
   SEVERITY_LABELS,
   type PillarKpi,
@@ -15,7 +21,7 @@ import {
 } from "@/lib/pilares/model";
 import { PILLARS, type Severity } from "@/lib/quality/types";
 
-export const metadata: Metadata = { title: "Quatro Pilares" };
+export const metadata: Metadata = { title: "Conceito Base" };
 
 const SEVERITY_VARIANT: Record<Severity, "destructive" | "warning" | "info" | "success"> = {
   CRITICAL: "destructive",
@@ -31,8 +37,21 @@ const TONE_CLASS: Record<PillarKpi["tone"], string> = {
   nodata: "text-muted-foreground",
 };
 
-function SeverityBadge({ severity }: { severity: Severity | null }) {
-  if (!severity) return <Badge variant="outline">{NO_DATA_LABEL}</Badge>;
+function SeverityBadge({ severity, panel }: { severity: Severity | null; panel?: PillarsPanel }) {
+  if (!severity) {
+    const b = pillarBadgeState(panel);
+    if (b.state === "SEM_CONSEQUENCIA") {
+      return (
+        <Badge variant="outline">
+          SEM CONSEQUÊNCIA REGISTRADA
+          <span className="sr-only">
+            . A criticidade vem só das consequências de qualidade registradas; {b.withData} de {b.total} indicadores do pilar têm dados. Ausência de consequência registrada não comprova normalidade.
+          </span>
+        </Badge>
+      );
+    }
+    return <Badge variant="outline">{NO_DATA_LABEL}</Badge>;
+  }
   return <Badge variant={SEVERITY_VARIANT[severity]}>{SEVERITY_LABELS[severity]}</Badge>;
 }
 
@@ -59,12 +78,12 @@ function KpiCard({ projectId, kpi }: { projectId: string; kpi: PillarKpi }) {
 
 function Panel({ projectId, panel }: { projectId: string; panel: PillarsPanel }) {
   return (
-    <Card data-testid={`painel-${panel.id}`}>
+    <Card id={`painel-${panel.id}`} data-testid={`painel-${panel.id}`}>
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2 text-base">
           <span>{panel.title}</span>
           <FeatureInfo helpId={panel.helpId} />
-          {panel.id !== "JURIDICO_SEGUROS" ? <SeverityBadge severity={panel.worstSeverity} /> : null}
+          {panel.id !== "JURIDICO_SEGUROS" ? <SeverityBadge severity={panel.worstSeverity} panel={panel} /> : null}
         </CardTitle>
       </CardHeader>
       <CardContent>
@@ -82,14 +101,27 @@ export default async function PilaresPage({ params }: { params: Promise<{ projec
   const { projectId } = await params;
   const { dashboard, today } = await getPillarsDashboard(projectId);
   const { criticality, panels, topConsequences, consequencesTotal } = dashboard;
+  // Estados REAIS de processamento (fila/extração de documentos e relatórios); sem fonte => OCIOSO, nunca simulado.
+  const processStates = await getPillarProcessStates(projectId);
   const overall = criticality.criticality;
+  // R25: SEGUROS e PROCEDIMENTOS DE ENTREGA passam a ter criticidade real (exigências confirmadas / procedimentos confirmados); sem dado => DADOS INSUFICIENTES.
+  const levels = await getConceitoLevels(projectId, today, panels.find((p) => p.id === "JURIDICO_SEGUROS")?.worstSeverity);
 
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
-        title="Quatro Pilares"
-        description="PRAZO, CUSTO, SEGURANÇA e QUALIDADE, mais Jurídico/Seguros. Dados reais do projeto; sem dado, SEM DADOS (nunca zero)."
+        title="Conceito Base"
+        description="Seis pilares da inteligência contratual: PRAZO, CUSTO, SEGURANÇA, QUALIDADE, SEGUROS e PROCEDIMENTOS DE ENTREGA. Dados reais do projeto; sem dado, SEM DADOS (nunca zero)."
         actions={<FeatureInfo helpId="pilares.pagina.pagina" />}
+      />
+
+      <ConceitoBase
+        states={CONCEITO_PILLARS.map((c) => {
+          const sev = c.id === "SEGUROS" || c.id === "PROCEDIMENTOS" ? null : criticality.byPillar[c.id as "PRAZO" | "CUSTO" | "SEGURANCA" | "QUALIDADE"];
+          const href = c.id === "SEGUROS" ? `/${projectId}/seguros` : c.id === "PROCEDIMENTOS" ? `/${projectId}/providencias` : `#painel-${c.id}`;
+          // Percentual só existiria se mensurável; hoje nenhuma fonte o fornece => indicador indeterminado durante processamento ativo.
+          return { id: c.id, criticality: c.id === "SEGUROS" ? levelToConceito(levels.seguros.level) : c.id === "PROCEDIMENTOS" ? levelToConceito(levels.entrega.level) : toConceitoCriticality(sev as string | null | undefined), process: processStates[c.id].process, progress: null, detail: processStates[c.id].detail, href };
+        })}
       />
 
       <Card data-testid="criticidade-geral">
@@ -108,7 +140,7 @@ export default async function PilaresPage({ params }: { params: Promise<{ projec
                   {PILLAR_LABELS[pillar]}
                   <FeatureInfo helpId="pilares.pagina.severidade-pilar" />
                 </span>
-                <SeverityBadge severity={criticality.byPillar[pillar]} />
+                <SeverityBadge severity={criticality.byPillar[pillar]} panel={panels.find((p) => p.id === pillar)} />
               </li>
             ))}
           </ul>

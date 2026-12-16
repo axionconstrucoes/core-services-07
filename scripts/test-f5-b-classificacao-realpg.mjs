@@ -24,6 +24,7 @@ if (U0.hostname !== "127.0.0.1" || U0.port !== "55434") {
 }
 register("./ts-module-resolver.mjs", import.meta.url);
 const { classifyEmail } = await import("../apps/web/lib/email-classification/classify.ts");
+const { RULE_VERSION } = await import("../apps/web/lib/email-classification/types.ts");
 const { persistClassification } = await import("../apps/web/lib/email-classification/persist.ts");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pg = createRequire(path.join(process.env.ACC_REALPG_PKG_DIR ?? here, "x.js"))("pg");
@@ -271,7 +272,7 @@ try {
     await rejects(ins(base({ rule_version: "teste-nova-versao" })), /duplicate key|unique/i, "mesma versão");
   });
   await check("Gatilho: sinal só aponta para classificação do MESMO projeto; unicidade por (classificação, pilar, tipo)", async () => {
-    const cls = (await su.query("select id from public.email_message_classifications where email_id=$1 and rule_version='f5b-1.0.0'", [ids.forn])).rows[0].id;
+    const cls = (await su.query("select id from public.email_message_classifications where email_id=$1 and rule_version=$2", [ids.forn, RULE_VERSION])).rows[0].id;
     await rejects(
       su.query("insert into public.email_risk_signals (email_id,classification_id,project_id,pillar,signal_kind,summary,evidence_excerpt,evidence_ref) values ($1,$2,$3,'PRAZO','OUTRO','s','e','r')", [ids.forn, cls, PB]),
       /projeto do sinal difere/i,

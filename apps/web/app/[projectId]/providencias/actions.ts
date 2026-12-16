@@ -86,3 +86,42 @@ export async function changeDeliveryStatusAction(
   revalidatePath(`/${projectId}/providencias`);
   return ok("Situação atualizada.");
 }
+
+export async function setDeliveryLeadDaysAction(
+  projectId: string,
+  itemId: string,
+  _prev: DeliveryActionState,
+  formData: FormData
+): Promise<DeliveryActionState> {
+  // Campo vazio = NÃO configurada (null), nunca zero; "0" = a própria data de entrega. Validação real também no banco.
+  const raw = text(formData, "lead_days");
+  let leadDays: number | null = null;
+  if (raw !== "") {
+    if (!/^\d+$/.test(raw)) return fail("Use um número inteiro de dias corridos (0 ou mais).");
+    leadDays = Number(raw);
+  }
+  const supabase = await createSupabaseServerClient();
+  const { error } = await supabase.rpc("delivery_item_set_lead_days", { p_item_id: itemId, p_lead_days: leadDays, p_reason: text(formData, "reason") || null });
+  if (error) return fail(friendly(error.message));
+  revalidatePath(`/${projectId}/providencias`);
+  return ok(leadDays === null ? "Antecedência removida (não configurada)." : `Antecedência de ${leadDays} dia(s) corrido(s) salva; data-limite recalculada.`);
+}
+
+export async function setContractDeliveryDateAction(projectId: string, _prev: DeliveryActionState, formData: FormData): Promise<DeliveryActionState> {
+  // Data de entrega CONTRATUAL: exige fundamento (cláusula/documento) e motivo; vazio remove a data contratual (volta ao planejamento).
+  const date = text(formData, "date");
+  if (date !== "" && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return fail("Informe a data no formato AAAA-MM-DD.");
+  const supabase = await createSupabaseServerClient();
+  const { error } = await supabase.rpc("project_set_contract_delivery_date", { p_project_id: projectId, p_date: date || null, p_basis: text(formData, "basis") || null, p_reason: text(formData, "reason") });
+  if (error) return fail(friendly(error.message));
+  revalidatePath(`/${projectId}/providencias`);
+  return ok(date ? "Data de entrega contratual salva; datas-limite recalculadas e registradas." : "Data contratual removida; a referência volta ao planejamento.");
+}
+
+export async function confirmDeliveryPostponementAction(projectId: string, _prev: DeliveryActionState, formData: FormData): Promise<DeliveryActionState> {
+  const supabase = await createSupabaseServerClient();
+  const { error } = await supabase.rpc("project_confirm_delivery_postponement", { p_project_id: projectId, p_reason: text(formData, "reason") });
+  if (error) return fail(friendly(error.message));
+  revalidatePath(`/${projectId}/providencias`);
+  return ok("Adiamento confirmado com motivo; datas-limite recalculadas e registradas.");
+}
