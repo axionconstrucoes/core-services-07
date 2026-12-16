@@ -26,12 +26,14 @@ check("a allowlist só dispensa linhas marcadas FAKE/FALSO/exemplo; sem marca co
 check("negativos: texto comum, nomes de variáveis e prefixos curtos NÃO disparam", () => {
   for (const l of ["const role = 'service_role'", "sk-ant- (curto)", "ghp_curto", "sb_secret_", "postgres://localhost:5432/db", "AKIA123", "BEGIN PRIVATE (sem hifens)"]) assert.ok(!detecta(l), l);
 });
+// Linhas de referência (PAT e allowlist) congeladas do commit 7c0ec40f. Antes liam-se por "git show 7c0ec40f:...", o que exigia o histórico interno;
+// o repositório publicado (e o checkout raso do CI) não o contém. A asserção é a mesma: o guard atual é idêntico ao de referência.
+const PAT_REFERENCIA = "          PAT='-----BEGIN (RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----|sk-ant-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|GOCSPX-[A-Za-z0-9_-]{20,}|sb_secret_[A-Za-z0-9_-]{20,}|sbp_[a-f0-9]{40}|xox[abpr]-[A-Za-z0-9-]{10,}|postgres(ql)?://[^:[:space:]]+:[^@[:space:]]{6,}@[^[:space:]]+'";
+const ALLOW_REFERENCIA = "          hits=$(git grep -nIE -e \"$PAT\" -- . ':!package-lock.json' ':!.github/workflows/ci-pr-checks.yml' | grep -viE 'FALSO|FALSE|FAKE|fict|exemplo|example|@(127\\.0\\.0\\.1|localhost)' || true)";
 check("o padrão do guard NÃO foi enfraquecido pela correção 7a97a957 (idêntico ao de 7c0ec40f)", () => {
-  const antes = norm(execFileSync("git", ["show", "7c0ec40f:.github/workflows/ci-pr-checks.yml"], { encoding: "utf8" })).split("\n").find((l) => l.trim().startsWith("PAT='"));
-  assert.equal(patLine, antes);
+  assert.equal(patLine, PAT_REFERENCIA);
   const allow = (t) => norm(t).split("\n").find((l) => l.includes("grep -viE"));
-  const antesAllow = allow(execFileSync("git", ["show", "7c0ec40f:.github/workflows/ci-pr-checks.yml"], { encoding: "utf8" }));
-  assert.equal(allow(ci), antesAllow);
+  assert.equal(allow(ci), ALLOW_REFERENCIA);
 });
 check("fixture PEM por concatenação mantém o objetivo: o valor em tempo de execução é classificado como PRIVATE_KEY_PEM; o literal não está no código-fonte", () => {
   const src = readFileSync(new URL("./test-r10-credencial-e-modos-gmail.mjs", import.meta.url), "utf8");
