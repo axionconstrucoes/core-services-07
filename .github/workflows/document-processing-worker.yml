@@ -103,6 +103,14 @@ jobs:
           NODE
 
       # Agendador: CONCLUSÃO efetiva do job (success|failure|cancelled) com o mesmo run_id. Nunca falha o workflow.
+      # R25 REV.05/A54 + CORE FREEZE: processamento residual (worker morto deixa a versão em PROCESSING para sempre). Aqui roda SOMENTE EM SIMULAÇÃO (leitura; cliente com escrita bloqueada): relata o que seria recuperado. A execução real (--apply) exige autorização específica do proprietário, manual, e NUNCA ocorre neste workflow. exit 3 = há versão esgotada para o humano.
+      - name: Simular recuperação de processamentos residuais (somente leitura)
+        if: always()
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: node scripts/recover-stale-processing.mjs
+
       - name: Heartbeat do agendador (conclusão)
         if: always()
         continue-on-error: true

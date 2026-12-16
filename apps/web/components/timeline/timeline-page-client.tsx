@@ -89,9 +89,11 @@ export function TimelinePageClient({
     [events, emailsById]
   );
 
-  const hasArchiveQuery = criteria.searchText.trim().length > 0;
+  const [listAll, setListAll] = useState(false);
+  const hasArchiveQuery = criteria.searchText.trim().length > 0 || listAll;
 
   const searchKey = JSON.stringify([
+    listAll,
     criteria.searchText.trim(),
     criteria.dateFrom,
     criteria.dateTo,
@@ -143,7 +145,7 @@ export function TimelinePageClient({
     searchGeneration.current += 1;
     const generation = searchGeneration.current;
 
-    if (!query) return;
+    if (!query && !listAll) return;
 
     const debounce = window.setTimeout(async () => {
       let progress = 8;
@@ -165,6 +167,7 @@ export function TimelinePageClient({
           sources: criteria.sources,
           categories: criteria.categories,
           participants: criteria.participants,
+          listAll,
         });
 
         if (generation !== searchGeneration.current) return;
@@ -208,6 +211,7 @@ export function TimelinePageClient({
   }, [
     projectId,
     searchKey,
+    listAll,
     criteria.searchText,
     criteria.dateFrom,
     criteria.dateTo,
@@ -299,8 +303,21 @@ export function TimelinePageClient({
         searchError={searchError}
       />
 
+      <div className="flex items-center gap-2">
+        {/* help-exempt: botão autoexplicativo; a ajuda dos resultados do acervo fica no cabeçalho da lista (resultados-acervo) */}
+        <button
+          type="button"
+          data-testid="timeline-listar-acervo"
+          aria-pressed={listAll}
+          onClick={() => setListAll((value) => !value)}
+          className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-accent/50"
+        >
+          {listAll ? "Voltar à Timeline de eventos" : "Listar acervo documental (sem palavra-chave)"}
+        </button>
+      </div>
+
       {hasArchiveQuery ? (
-        <TimelineArchiveResults hits={archiveHits} />
+        <TimelineArchiveResults hits={archiveHits} listing={listAll && criteria.searchText.trim().length === 0} />
       ) : (
         <>
           <TimelineExportPanel

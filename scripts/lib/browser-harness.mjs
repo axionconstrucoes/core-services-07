@@ -114,6 +114,7 @@ export async function withBrowser(fn, { timeoutMs = 300000 } = {}) {
         await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile });
         await sleep(150);
       },
+      async emulateMedia(features = []) { await send("Emulation.setEmulatedMedia", { features }); },
       async eval(expr) {
         const r = await send("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true });
         if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? JSON.stringify(r.exceptionDetails));

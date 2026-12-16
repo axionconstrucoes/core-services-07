@@ -60,7 +60,7 @@ jobs:
         run: npm ci
 
       - name: Autenticar no Google Cloud (sem chave privada)
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
         with:
           workload_identity_provider: ${{ vars.GOOGLE_WIF_PROVIDER }}
           service_account: ${{ vars.GOOGLE_GMAIL_DWD_SERVICE_ACCOUNT || 'acc-gmail-reader@axion-contract-intelligence.iam.gserviceaccount.com' }}

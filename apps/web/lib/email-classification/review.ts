@@ -84,7 +84,7 @@ export const STATE_LABEL: Record<SignalReviewState, string> = {
   AWAITING_REVIEW: "Aguardando revisão",
 };
 
-export const PILLAR_LABEL: Record<string, string> = { PRAZO: "Prazo", CUSTO: "Custo", SEGURANCA: "Segurança", QUALIDADE: "Qualidade" };
+export const PILLAR_LABEL: Record<string, string> = { PRAZO: "Prazo", CUSTO: "Custo", SEGURANCA: "Segurança", QUALIDADE: "Qualidade", SEGUROS: "Seguros", PROCEDIMENTOS_ENTREGA: "Procedimentos de Entrega" };
 export const AREA_LABEL: Record<string, string> = { JURIDICO: "Jurídico", COMERCIAL: "Comercial" };
 
 /** Mensagem de erro (código da RPC) -> chave estável usada na URL e nas mensagens da tela. */

@@ -14,6 +14,7 @@ import {
   IntakeReviewForm,
 } from "@/components/documents/email-registry/email-registry-review-forms";
 import { WeeklyReportWorkbookSection } from "@/components/documents/email-registry/weekly-report-workbook-section";
+import { ReviewSuggestionsPanel } from "@/components/documents/email-registry/review-suggestions-panel";
 import { PageHeader } from "@/components/layout/page-header";
 import { RegisterQualityIndication } from "@/components/quality/register-quality-indication";
 import { FeatureInfo } from "@/components/shared/feature-info";
@@ -586,6 +587,8 @@ export default async function EmailDocumentDetailPage({ params }: { params: Prom
           ) : (
             workbooks.map((workbook) => <WeeklyReportWorkbookSection key={workbook.id} workbook={workbook} projectId={projectId} emailId={email.id} canEdit={canEdit} />)
           )}
+
+          <ReviewSuggestionsPanel projectId={projectId} emailId={email.id} workbookIds={workbooks.map((w) => w.id)} canDecide={canEdit} />
 
           {detail.otherSendsSameWeek.length > 0 ? (
             <Card>

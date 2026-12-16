@@ -50,3 +50,11 @@ export type SaveParticipantsState = {
   failedAt: string | null;
 };
 export const initialSaveParticipantsState: SaveParticipantsState = { error: null, success: false, applied: 0, failedAt: null };
+
+// R25/A16 — PREPARAÇÃO em lote a partir do diretório (checkbox). Nenhum convite/acesso é criado por este fluxo; a confirmação é individual.
+export type DirectoryBatchState = {
+  error: string | null;
+  success: boolean;
+  items: Array<{ email: string; outcome: "PREPARADO" | "IGNORADO" | "FALHOU"; reason: string | null }>;
+};
+export const initialDirectoryBatchState: DirectoryBatchState = { error: null, success: false, items: [] };

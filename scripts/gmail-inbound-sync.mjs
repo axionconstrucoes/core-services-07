@@ -29,6 +29,7 @@ import {
   recordMailboxFailure,
   recordMailboxRecovery,
 } from "./lib/gmail-rate-limit.mjs";
+import { credentialFingerprint, decideProbe } from "./lib/gmail-incident-policy.mjs";
 
 const args = process.argv.slice(2);
 
@@ -356,7 +357,15 @@ const shown = PER_MAILBOX ? maskMailbox(mailbox) : mailbox;
 // encerra SEM nenhuma chamada ao Gmail — cursores, mensagens e autorizações ficam intactos.
 // Circuit breaker por caixa: estado persistido (audit_log_entries) lido ANTES de qualquer chamada ao Google.
 const mailboxState = await readMailboxState({ supabase, projectId: PROJECT_ID, mailbox });
-if (mailboxState.blocked) {
+// R09: fingerprint (não reversível) da credencial atual, só no modo OAuth por usuário padrão (nos demais modos fica null e o isolamento
+// permanece até nextAttemptAt, ou até o operador definir ACC_GMAIL_FORCE_PROBE=true após a reconexão). O segredo nunca é impresso.
+const currentCredentialFingerprint = !PER_MAILBOX && !DELEGATION ? credentialFingerprint(process.env[gmailCredentialNames(mailbox).refreshToken]) : null;
+const probeDecision = decideProbe({ state: mailboxState, currentFingerprint: currentCredentialFingerprint, forceProbe: process.env.ACC_GMAIL_FORCE_PROBE === "true" });
+if (mailboxState.blocked && probeDecision.proceed) {
+  // Reconexão OAuth detectada: UMA sonda imediata (a mesma execução). Sucesso fecha o circuito em silêncio; falha volta ao isolamento.
+  console.log(`::notice::Caixa ${PER_MAILBOX ? maskMailbox(mailbox) : mailbox}: credencial renovada (${probeDecision.reason}); sondagem imediata única.`);
+}
+if (mailboxState.blocked && !probeDecision.proceed) {
   const permanent = [MAILBOX_STATES.FALHA_AUTENTICACAO, MAILBOX_STATES.FALHA_OPERACIONAL].includes(mailboxState.state);
   if (permanent) {
     // Falha que exige ação humana NÃO é mascarada: o job continua falhando de forma visível (sem chamar o Google).
@@ -381,7 +390,7 @@ async function gmailCall(operation, fn) {
   } catch (error) {
     // Qualquer recusa do Gmail encerra a execução na PRIMEIRA ocorrência (nenhuma chamada adicional) e é gravada no
     // estado da caixa uma única vez. O cursor de sincronização não avança.
-    gmailStop ??= recordMailboxFailure({ supabase, projectId: PROJECT_ID, mailbox, error, operation, previous: mailboxState })
+    gmailStop ??= recordMailboxFailure({ supabase, projectId: PROJECT_ID, mailbox, error, operation, previous: mailboxState, credentialFingerprint: currentCredentialFingerprint })
       .then((failure) => {
         console.error(
           `::error::Gmail recusou em ${operation} (HTTP ${failure.httpStatus ?? "n/a"}, ${failure.kind}). ` +
@@ -1112,7 +1121,7 @@ if (integrationError) {
 // Circuit breaker: primeiro sucesso comprovado depois de falha fecha o circuito (auditado); a frequência normal volta.
 if (await recordMailboxRecovery({ supabase, projectId: PROJECT_ID, mailbox, previous: mailboxState })) {
   console.log(
-    `Caixa ${mailbox} RECUPERADA apos ${mailboxState.consecutiveFailures} falha(s) consecutiva(s); ` +
+    `Caixa ${shown} RECUPERADA apos ${mailboxState.consecutiveFailures} falha(s) consecutiva(s); ` +
       `${inserted} mensagem(ns) acumulada(s) importada(s) nesta execucao.`
   );
 }

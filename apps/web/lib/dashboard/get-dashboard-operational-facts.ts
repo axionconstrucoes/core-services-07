@@ -18,6 +18,10 @@ export interface DashboardOperationalFacts {
   /** Contagem por issue_code da view risk_sla_consistency_issues (null = view indisponível). */
   consistencyIssues: Record<string, number> | null;
   outbox: { sent: number; suppressed: number; pending: number; failed: number; skipped: number } | null;
+  /** Subconjunto de `outbox.failed` com failure_class UNCERTAIN (o provedor pode ter aceitado; conferir Enviados). null = leitura indisponível. */
+  uncertainOutbox?: number | null;
+  /** Decisões de reconciliação já registradas no Event Ledger (null = leitura indisponível => tudo pendente). */
+  uncertainReconciled?: { confirmedSent: number; notSentProven: number; indeterminate: number } | null;
   emailReplyOrigins: number | null;
   persistedEmails: number | null;
   latestEmailAt: string | null;
@@ -64,8 +68,8 @@ export async function getDashboardOperationalFacts(
       return counts;
     }),
     safe(async () => {
-      const { data, error } = await supabase.from("risk_alert_outbox").select("status,origin").eq("project_id", projectId);
-      return error ? null : ((data ?? []) as Array<{ status: string; origin: string | null }>);
+      const { data, error } = await supabase.from("risk_alert_outbox").select("id,status,origin,failure_class").eq("project_id", projectId);
+      return error ? null : ((data ?? []) as Array<{ id?: string; status: string; origin: string | null; failure_class?: string | null }>);
     }),
     safe(async () => {
       const { count, error } = await supabase.from("emails").select("id", { count: "exact", head: true }).eq("project_id", projectId);
@@ -106,17 +110,48 @@ export async function getDashboardOperationalFacts(
 
   let outbox: DashboardOperationalFacts["outbox"] = null;
   let emailReplyOrigins: number | null = null;
+  let uncertainOutbox: number | null = null;
+  const uncertainIds: string[] = [];
   if (outboxRows) {
+    uncertainOutbox = 0;
     outbox = { sent: 0, suppressed: 0, pending: 0, failed: 0, skipped: 0 };
     emailReplyOrigins = 0;
     for (const row of outboxRows) {
       if (row.status === "SENT") outbox.sent += 1;
       else if (row.status === "SUPPRESSED") outbox.suppressed += 1;
       else if (row.status === "PENDING") outbox.pending += 1;
-      else if (row.status === "FAILED") outbox.failed += 1;
+      else if (row.status === "FAILED") {
+        outbox.failed += 1;
+        if (row.failure_class === "UNCERTAIN") { uncertainOutbox = (uncertainOutbox ?? 0) + 1; if (row.id) uncertainIds.push(row.id); }
+      }
       else if (row.status === "SKIPPED") outbox.skipped += 1;
       if (row.origin === "EMAIL_REPLY") emailReplyOrigins += 1;
     }
+  }
+
+  // R09: decisões de reconciliação (Event Ledger, somente leitura). Falha de leitura => null (tudo continua pendente, o lado seguro).
+  let uncertainReconciled: DashboardOperationalFacts["uncertainReconciled"] = null;
+  if (uncertainIds.length > 0) {
+    uncertainReconciled = await safe(async () => {
+      const { data, error } = await supabase
+        .from("audit_log_entries")
+        .select("entity_id,detail,created_at")
+        .eq("project_id", projectId)
+        .eq("action", "OUTBOX_UNCERTAIN_RESOLUTION")
+        .order("created_at", { ascending: true });
+      if (error) return null;
+      const wanted = new Set(uncertainIds);
+      const first = new Map<string, string>();
+      for (const row of (data ?? []) as Array<{ entity_id: string; detail: unknown }>) {
+        if (!wanted.has(row.entity_id) || first.has(row.entity_id)) continue; // a primeira decisão é a canônica
+        let d: unknown = row.detail;
+        if (typeof d === "string") { try { d = JSON.parse(d); } catch { d = null; } }
+        const result = (d as { result?: string } | null)?.result;
+        if (result) first.set(row.entity_id, result);
+      }
+      const values = [...first.values()];
+      return { confirmedSent: values.filter((v) => v === "CONFIRMED_SENT").length, notSentProven: values.filter((v) => v === "NOT_SENT_PROVEN").length, indeterminate: values.filter((v) => v === "INDETERMINATE").length };
+    });
   }
 
   return {
@@ -124,6 +159,8 @@ export async function getDashboardOperationalFacts(
     escalations,
     consistencyIssues,
     outbox,
+    uncertainOutbox,
+    uncertainReconciled,
     emailReplyOrigins,
     persistedEmails: emailCount,
     latestEmailAt: latestEmail?.sentAt ?? null,

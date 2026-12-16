@@ -382,3 +382,18 @@ export function buildPillarsDashboard(input: PillarsInput): PillarsDashboard {
 export const PILLAR_LABELS: Record<Pillar, string> = { PRAZO: "Prazo", CUSTO: "Custo", SEGURANCA: "Segurança", QUALIDADE: "Qualidade" };
 export const SEVERITY_LABELS: Record<Severity | "SEM_DADOS", string> = { LOW: "BAIXO", MEDIUM: "MÉDIO", HIGH: "ALTO", CRITICAL: "CRÍTICO", SEM_DADOS: NO_DATA_LABEL };
 export { PILLARS };
+
+/**
+ * R14 — separa CRITICIDADE de DISPONIBILIDADE. A criticidade do pilar vem SÓ das consequências de qualidade registradas;
+ * ausência de consequência NÃO é "sem dados" quando os indicadores do pilar têm dados, e também NÃO prova normalidade.
+ *  - GRAU: há consequência aberta (usa worstSeverity);
+ *  - SEM_CONSEQUENCIA: sem consequência aberta, mas ao menos um indicador do pilar tem dado (cobertura > 0);
+ *  - SEM_DADOS: nenhum indicador do pilar tem dado.
+ */
+export type PillarBadgeState = "GRAU" | "SEM_CONSEQUENCIA" | "SEM_DADOS";
+export function pillarBadgeState(panel: Pick<PillarsPanel, "worstSeverity" | "kpis"> | undefined): { state: PillarBadgeState; withData: number; total: number } {
+  const total = panel?.kpis.length ?? 0;
+  const withData = panel ? panel.kpis.filter((k) => k.value !== null).length : 0;
+  if (panel?.worstSeverity) return { state: "GRAU", withData, total };
+  return { state: withData > 0 ? "SEM_CONSEQUENCIA" : "SEM_DADOS", withData, total };
+}

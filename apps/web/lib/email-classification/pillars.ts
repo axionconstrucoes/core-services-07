@@ -1,9 +1,11 @@
 // Fase 6 / H2b — PILARES e ÁREAS FUNCIONAIS. Puro. Espelha as funções SQL email_signal_functional_area_for / email_signal_impact_pillar_for
 // (migration 20261209100000); o teste test-f6-h2b-sinais-pilares.mjs prova que os dois lados concordam.
-// Decisão do responsável: pilares são SOMENTE PRAZO, CUSTO, SEGURANCA e QUALIDADE. Jurídico e Comercial são ÁREAS funcionais.
+// Decisão do responsável (R15, definitiva): SEIS pilares — PRAZO, CUSTO, SEGURANCA, QUALIDADE, SEGUROS, PROCEDIMENTOS_ENTREGA. Jurídico e Comercial são ÁREAS funcionais.
 import type { FunctionalArea, Pillar } from "./types";
+import { OFFICIAL_PILLARS } from "../pilares/official";
 
-export const PILLARS: readonly Pillar[] = ["PRAZO", "CUSTO", "SEGURANCA", "QUALIDADE"];
+/** R25: SEIS pilares oficiais (SEGUROS e PROCEDIMENTOS_ENTREGA acrescentados; os 4 históricos seguem válidos). Jurídico e Comercial continuam ÁREAS. */
+export const PILLARS: readonly Pillar[] = OFFICIAL_PILLARS;
 export const FUNCTIONAL_AREAS: readonly FunctionalArea[] = ["JURIDICO", "COMERCIAL"];
 
 /** Tipos de sinal cuja natureza é jurídica (área JURIDICO), qualquer que seja o pilar de impacto. */

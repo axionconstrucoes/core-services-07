@@ -116,6 +116,8 @@ export interface GovernorConfig {
   /** null = todos os tipos das fontes habilitadas. */
   enabledTypes: ReadonlySet<AlertType> | null;
   outboundProduction: boolean;
+  /** ACC_ALERT_DYNAMIC_CONTROL=enforce: exige janela operacional aberta no ledger (alert-send-control.ts). Padrão false (comportamento anterior). */
+  dynamicControl: boolean;
   /** Mensagens de configuração inválida (nunca incluem valores sensíveis). Não vazio => tudo bloqueado. */
   invalid: readonly string[];
 }
@@ -197,7 +199,14 @@ export function parseGovernorConfig(env: GovernorEnv): GovernorConfig {
   // Mesma regra da trava do piloto: SÓ o valor exato "production" é modo de produção (qualquer outro valor = piloto).
   const outboundProduction = env.ACC_OUTBOUND_MODE === "production";
 
-  return { killSwitch, maxPerHour, maxPerDay, criticalReservePerHour, criticalReservePerDay, batchSize, enabledProjects, enabledSources, enabledTypes, outboundProduction, invalid };
+  let dynamicControl = false;
+  const dc = env.ACC_ALERT_DYNAMIC_CONTROL;
+  if (dc !== undefined) {
+    if (dc === "enforce") dynamicControl = true;
+    else if (dc !== "off") invalid.push("ACC_ALERT_DYNAMIC_CONTROL deve ser exatamente enforce ou off");
+  }
+
+  return { killSwitch, maxPerHour, maxPerDay, criticalReservePerHour, criticalReservePerDay, batchSize, enabledProjects, enabledSources, enabledTypes, outboundProduction, dynamicControl, invalid };
 }
 
 export type GovernorSuppressionReason =
@@ -211,6 +220,8 @@ export type GovernorSuppressionReason =
   | "PRODUCTION_REQUIRES_ALLOWLIST_AND_LIMIT"
   | "NO_PROJECT_CONTEXT"
   | "LEDGER_UNAVAILABLE"
+  | "DYNAMIC_CONTROL_BLOCKED"
+  | "DYNAMIC_CONTROL_UNAVAILABLE"
   | "DUPLICATE"
   | "HOURLY_LIMIT"
   | "DAILY_LIMIT";
@@ -248,12 +259,16 @@ export function evaluateStaticPolicy(config: GovernorConfig, ctx: AlertGovernanc
 
 // ---------------------------------------------------------------- ledger (porta) e admissão
 
+import { CONTROL_ACTION, CONTROL_LOOKBACK_MS, CONTROL_READ_TIMEOUT_MS, evaluateControl, type ControlRow } from "./alert-send-control";
+
 export const GOVERNOR_ACTIONS = {
   ADMITTED: "ALERT_GOVERNOR_ADMITTED",
   RELEASED: "ALERT_GOVERNOR_RELEASED",
   SUPPRESSED: "ALERT_GOVERNOR_SUPPRESSED",
   /** Adiado: a mensagem NÃO foi enviada nem descartada; continua na fila (PENDING) sem gastar tentativa. */
   DEFERRED: "ALERT_GOVERNOR_DEFERRED",
+  /** Abertura/fechamento da janela operacional dinâmica (R08-C). */
+  CONTROL: CONTROL_ACTION,
 } as const;
 export type GovernorAction = (typeof GOVERNOR_ACTIONS)[keyof typeof GOVERNOR_ACTIONS];
 
@@ -277,6 +292,8 @@ export interface GovernorLedger {
   hasNetAdmissionForKey(keyHash: string, sinceIso: string): Promise<boolean>;
   /** Admissões líquidas na janela (usado só pelo portão de capacidade, sem gravar nada). */
   countNetAdmissions(sinceIso: string): Promise<number>;
+  /** Linhas de controle (janela operacional) do projeto desde `sinceIso`. Ausente/erro => bloqueio quando ACC_ALERT_DYNAMIC_CONTROL=enforce. */
+  readControlRows?(projectId: string, sinceIso: string): Promise<ControlRow[]>;
   record(entry: GovernorLedgerEntry): Promise<void>;
 }
 
@@ -330,6 +347,41 @@ async function auditSuppression(input: AdmitInput, s: Suppression): Promise<void
   }
 }
 
+/**
+ * Portão dinâmico (R08-C). Só age com ACC_ALERT_DYNAMIC_CONTROL=enforce. Lê o ledger NA HORA (sem cache) e falha fechado.
+ * Retorna null quando a janela operacional do projeto está aberta (ou o modo não está ativo).
+ */
+async function dynamicControlGate(input: AdmitInput, source: AlertSource, type: AlertType): Promise<{ reason: GovernorSuppressionReason; detail: string } | null> {
+  if (!input.config.dynamicControl) return null;
+  const projectId = input.ctx?.projectId ?? null;
+  if (!projectId) return { reason: "NO_PROJECT_CONTEXT", detail: "controle dinâmico ativo, mas o envio não informa o projeto" };
+  if (!input.ledger) return { reason: "DYNAMIC_CONTROL_UNAVAILABLE", detail: "ledger indisponível com controle dinâmico ativo" };
+  try {
+    const ledger = typeof input.ledger === "function" ? input.ledger() : input.ledger;
+    if (!ledger.readControlRows) return { reason: "DYNAMIC_CONTROL_UNAVAILABLE", detail: "ledger sem leitura de controle" };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("control read timeout")), CONTROL_READ_TIMEOUT_MS); });
+    let rows: ControlRow[];
+    try {
+      rows = await Promise.race([ledger.readControlRows(projectId, new Date(input.now.getTime() - CONTROL_LOOKBACK_MS).toISOString()), timeout]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    const decision = evaluateControl(rows, input.now, { source, type });
+    return decision.allow ? null : { reason: "DYNAMIC_CONTROL_BLOCKED", detail: `janela operacional: ${decision.code}` };
+  } catch {
+    return { reason: "DYNAMIC_CONTROL_UNAVAILABLE", detail: "falha ao ler o controle dinâmico (fail-closed)" };
+  }
+}
+
+/**
+ * Revalidação IMEDIATAMENTE antes da chamada ao provedor (R09): a admissão pode ter sido concedida segundos antes (fila, retentativas,
+ * ledger lento) e a janela pode ter sido FECHADA/expirado nesse intervalo. Lê o controle de novo; null = ainda aberta (ou modo inativo).
+ */
+export async function revalidateDynamicControl(input: AdmitInput, source: AlertSource, type: AlertType): Promise<{ reason: GovernorSuppressionReason; detail: string } | null> {
+  return dynamicControlGate(input, source, type);
+}
+
 /** Decide e (quando há limites) registra a admissão de forma persistente. FALHA FECHADA em qualquer erro do ledger. */
 export async function admitAlertSend(input: AdmitInput): Promise<AdmissionResult> {
   const { config, ctx, now } = input;
@@ -345,6 +397,9 @@ export async function admitAlertSend(input: AdmitInput): Promise<AdmissionResult
     await auditSuppression(input, s);
     return s;
   };
+
+  const gate = await dynamicControlGate(input, base.source, base.type);
+  if (gate) return suppress(gate.reason, gate.detail);
 
   if (!ledgerRequired(config)) {
     return { allow: true, source: base.source, type: base.type, admissionId: null, projectId };
@@ -443,6 +498,8 @@ export async function peekAlertCapacity(input: AdmitInput): Promise<CapacityResu
   const { config, ctx, now } = input;
   const base = evaluateStaticPolicy(config, ctx);
   if (!base.allow) return { allowed: false, reason: base.reason, detail: base.detail };
+  const gate = await dynamicControlGate(input, base.source, base.type);
+  if (gate) return { allowed: false, reason: gate.reason, detail: gate.detail };
   if (!ledgerRequired(config)) return { allowed: true };
   if (!ctx?.projectId) return { allowed: false, reason: "NO_PROJECT_CONTEXT", detail: "limite ativo, mas o envio não informa o projeto" };
   if (!input.ledger) return { allowed: false, reason: "LEDGER_UNAVAILABLE", detail: "ledger indisponível com limite ativo" };

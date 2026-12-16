@@ -59,6 +59,9 @@ export interface DeliveryItem {
   applicabilityConfirmed: boolean;
   /** Número do CNO (só para o item de CNO). */
   cnoNumber: string | null;
+  /** Antecedência em DIAS CORRIDOS (R17). null = NÃO configurada (nunca zero); 0 = a própria data de entrega. */
+  leadDays?: number | null;
+  leadDaysReason?: string | null;
 }
 
 export interface ChecklistTemplateItem {
@@ -343,10 +346,14 @@ export function selectDueDeliveryAlerts(
 ): Array<{ item: DeliveryItem; schedule: DeliveryAlertSchedule; severity: AlertSeverity; riskDefaulted: boolean }> {
   const due = [];
   for (const item of items) {
+    // R17: só obrigações CONTRATUAIS (aplicabilidade confirmada por pessoa) geram alerta; checklist genérico não confirmado não alerta.
+    if (!item.applicabilityConfirmed) continue;
     const schedule = deliveryAlertSchedule(item, projectEndDay, today);
     if (schedule.state !== "ALERTA" && schedule.state !== "VENCIDO") continue;
     // Grau de risco: o escolhido; sem escolha, MÉDIO (nunca crítico por padrão) e o item é sinalizado.
-    due.push({ item, schedule, severity: item.risk ?? ("MEDIA" as AlertSeverity), riskDefaulted: item.risk === null });
+    // Alerta CRÍTICO PREVENTIVO: data-limite operacional (antecedência configurada) vencida sem comprovação — ainda NÃO é violação contratual.
+    const preventiveCritical = schedule.state === "VENCIDO" && item.leadDays !== null && item.leadDays !== undefined;
+    due.push({ item, schedule, severity: preventiveCritical ? ("CRITICA" as AlertSeverity) : item.risk ?? ("MEDIA" as AlertSeverity), riskDefaulted: item.risk === null && !preventiveCritical });
   }
   return due;
 }

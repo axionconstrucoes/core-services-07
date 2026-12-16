@@ -1,0 +1,20 @@
+// R25 REV.05 / A67 — consistência do Segundo Cérebro (cofre Obsidian, fora do repositório): arquivos-chave, ausência de credenciais, backups com hash íntegros,
+// histórico do repositório com manifesto válido e restauração a partir de backup. Pula (PULADO) se o cofre não existir na máquina.
+import { existsSync, readFileSync, readdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import assert from "node:assert/strict";
+import { sha256, safeReplace, verifyManifest, listBackups } from "./lib/append-only-archive.mjs";
+const V = process.env.ACC_SECOND_BRAIN_DIR ?? "J:/VIBE/OBSIDIAN/AXION - SEGUNDO CEREBRO/ACC SECOND BRAIN";
+const H = new URL("../docs/homologacao/historico/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+let ok = 0, fail = 0; const check = async (n, f) => { try { await f(); console.log("OK  ", n); ok++; } catch (e) { console.log("FAIL", n, "::", e.message); fail++; } };
+if (!existsSync(V)) { console.log("PULADO cofre do Segundo Cérebro ausente nesta máquina"); process.exit(0); }
+const SECRET = /-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-ant-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|GOCSPX-[A-Za-z0-9_-]{20,}|sb_secret_[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{30,}\.[A-Za-z0-9_-]{30,}\./;
+await check("arquivos-chave existem e o log R25 REV.05 aponta para o MASTER canônico", () => { for (const f of ["ACC_CURRENT_STATE.md", "ACC_DECISIONS.md", "ACC_NEXT_ACTION.md", "06-LOGS-EXECUCAO/2026-12-14_R25_REV05.md"]) assert.ok(existsSync(`${V}/${f}`), f); assert.match(readFileSync(`${V}/06-LOGS-EXECUCAO/2026-12-14_R25_REV05.md`, "utf8"), /MASTER_ACC_ATUAL\.md/); });
+await check("nenhuma credencial/token no cofre (varredura de todos os .md)", () => { const walk = (d) => readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]); for (const f of walk(V).filter((x) => x.endsWith(".md"))) assert.ok(!SECRET.test(readFileSync(f, "utf8")), f); });
+await check("ACC_NEXT_ACTION: versões anteriores preservadas (R22 REV.01 recuperado, R25 REV.04) e a vigente é única/REV.05", () => { const a = `${V}/06-LOGS-EXECUCAO/arquivo`; assert.ok(existsSync(`${a}/ACC_NEXT_ACTION_R22_REV01_ORIGINAL_RECUPERADO.md`)); assert.ok(existsSync(`${a}/ACC_NEXT_ACTION_R25_REV04.md`)); assert.match(readFileSync(`${V}/ACC_NEXT_ACTION.md`, "utf8"), /R25 REV\.05/); });
+await check("append-only: CURRENT_STATE e DECISIONS mantêm o histórico anterior (R16/R17/R25 REV.04) e acrescentam REV.05", () => { const s = readFileSync(`${V}/ACC_CURRENT_STATE.md`, "utf8"), d = readFileSync(`${V}/ACC_DECISIONS.md`, "utf8"); assert.match(s, /R16/); assert.match(s, /R17/); assert.match(s, /R25 REV\.05/); assert.match(d, /R25 REV\.04/); assert.match(d, /R25 REV\.05/); });
+await check("backups .bak do cofre: nome contém o hash do conteúdo anterior e o arquivo confere", () => { const bs = listBackups(`${V}/06-LOGS-EXECUCAO/arquivo`); assert.ok(bs.length >= 1); for (const b of bs) { const h = b.match(/\.([0-9a-f]{12})\.bak$/)?.[1]; assert.ok(h, b); assert.equal(sha256(readFileSync(`${V}/06-LOGS-EXECUCAO/arquivo/${b}`)).slice(0, 12), h, b); } });
+await check("histórico do repositório: manifesto SHA256 íntegro e backups conferem", () => { const r = verifyManifest(H, "MANIFESTO_HISTORICO_SHA256.txt"); assert.deepEqual(r, []); for (const b of listBackups(H)) assert.equal(sha256(readFileSync(path.join(H, b))).slice(0, 12), b.match(/\.([0-9a-f]{12})\.bak$/)[1]); });
+await check("restauração: substituir e recuperar do backup devolve o conteúdo original byte a byte (sandbox temporário)", () => { const d = mkdtempSync(path.join(tmpdir(), "acc-sc-")); const f = path.join(d, "x.md"); writeFileSync(f, "original"); const r = safeReplace(f, "novo", { archiveDir: d }); assert.equal(readFileSync(f, "utf8"), "novo"); assert.equal(readFileSync(r.backup, "utf8"), "original"); });
+console.log(`\nR25 REV.05 A67 Segundo Cérebro: ${ok} OK, ${fail} falha(s).`); process.exit(fail ? 1 : 0);

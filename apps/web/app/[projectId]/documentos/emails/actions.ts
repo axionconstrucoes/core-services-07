@@ -212,3 +212,17 @@ export async function validateWeeklyReportCurveValuesAction(
     return failure(error, "Falha ao validar a Curva S.");
   }
 }
+
+// R25/A23 (AUD-R25-06) — decisão humana sobre a sugestão de revisão de uma aba validada. Persistida e auditada pela RPC (gerente+; rejeição exige motivo);
+// aceitar atualiza o valor validado, rejeitar o preserva e a mesma leitura não reabre.
+export async function decideReviewSuggestionAction(formData: FormData): Promise<void> {
+  const supabase = await createSupabaseServerClient();
+  await requireUser(supabase);
+  const projectId = requiredField(formData, "projectId");
+  const emailId = requiredField(formData, "emailId");
+  const suggestionId = requiredField(formData, "suggestionId");
+  const decision = requiredField(formData, "decision");
+  const { error } = await supabase.rpc("weekly_review_suggestion_decide", { p_id: suggestionId, p_decision: decision, p_note: String(formData.get("note") ?? "") });
+  if (error) throw new Error(error.message);
+  revalidatePath(`/${projectId}/documentos/emails/${emailId}`);
+}

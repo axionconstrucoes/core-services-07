@@ -35,10 +35,13 @@ function check(name, fn) {
 const END = "2027-08-15";
 const NOW = new Date("2027-07-01T15:00:00Z");
 const TODAY = "2027-07-01";
-const list = D.buildInitialChecklist((k) => `id-${k}`);
+// R17: só obrigações contratuais (aplicabilidade CONFIRMADA por uma pessoa) alertam; aqui o projeto já confirmou todo o checklist.
+const list = D.buildInitialChecklist((k) => `id-${k}`).map((i) => ({ ...i, applicabilityConfirmed: true }));
 const item = (key, over = {}) => ({ ...list.find((i) => i.checklistKey === key), ...over });
 const plan = (items, over = {}) =>
   Plan.planDeliveryFollowups({ items, projectEndDay: END, today: TODAY, now: NOW, trackedItemIds: new Set(), fallbackAdminUserId: "u-adm", ...over });
+
+const unconfirmed = D.buildInitialChecklist((k) => `u-${k}`);
 
 console.log("");
 console.log("======================================");
@@ -188,6 +191,11 @@ check("editor: registrar evidência avisa que não conclui; concluir exige perfi
   assert.ok(ed.includes("Registrar a evidência não conclui a providência."));
   assert.ok(ed.includes("Concluir exige gestor, gerente ou administrador"));
   assert.ok(ed.includes("colaborador ativo da obra"));
+});
+
+check("R17: checklist genérico NÃO confirmado não abre acompanhamento de entrega (só o CNO de INÍCIO segue seu fluxo próprio)", () => {
+  const r = plan(unconfirmed);
+  assert.equal(r.toOpen.filter((p) => p.reason !== "INICIO").length, 0);
 });
 
 console.log("");

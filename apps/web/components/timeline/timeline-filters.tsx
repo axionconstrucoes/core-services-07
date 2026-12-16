@@ -76,7 +76,9 @@ function MultiCheckGroup<T extends string>({
         </span>
       ) : null}
 
-      <div className={scroll ? "flex max-h-32 flex-col gap-1 overflow-y-auto" : "flex flex-col gap-1.5"}>
+      {/* scroll: a lista ocupa a altura restante do grupo (lg: até a borda inferior da caixa de filtros, sem aumentar a linha); abaixo de lg: 8–16 rem com rolagem */}
+      <div className={scroll ? "relative flex-1 lg:min-h-32" : "contents"}>
+      <div className={scroll ? "flex max-h-64 flex-col gap-1 overflow-y-auto lg:absolute lg:inset-0 lg:max-h-none" : "flex flex-col gap-1.5"}>
         {options.length === 0 && emptyMessage ? (
           <span className="text-xs text-muted-foreground">{emptyMessage}</span>
         ) : (
@@ -92,6 +94,7 @@ function MultiCheckGroup<T extends string>({
             </label>
           ))
         )}
+      </div>
       </div>
     </fieldset>
   );

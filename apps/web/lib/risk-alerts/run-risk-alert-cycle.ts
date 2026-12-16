@@ -710,7 +710,9 @@ async function deliver(ctx: SendContext, outboxId: string, caseId: string | null
       replyToContext: conversation && replyTo ? { kind: "RISK_ALERT_CONVERSATION", outboxId, conversationId: conversation.id } : undefined,
       inReplyTo: conversation?.rootMessageIdHeader ?? undefined,
       references: conversation?.rootMessageIdHeader ? [conversation.rootMessageIdHeader] : undefined,
-      correlationId: crypto.randomUUID(),
+      // Determinístico (id da linha da outbox): o Message-ID do e-mail passa a ser derivável, o que permite reconciliar uma
+      // linha UNCERTAIN com a pasta Enviados (scripts/lib/uncertain-reconciliation.mjs). Uma linha = um envio = um Message-ID.
+      correlationId: outboxId,
       governance,
       vera: { projectId: ctx.projectId, context: "alerta" },
       // Faixa/prefixo de TESTE só no envio único armado (chave PILOT_SINGLE); alertas operacionais saem sem faixa de teste.

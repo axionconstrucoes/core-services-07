@@ -693,6 +693,8 @@ export default async function DashboardPage({
     persistedEmails: opFacts.persistedEmails,
     latestEmailAt: opFacts.latestEmailAt,
     outbox: opFacts.outbox,
+    uncertainOutbox: opFacts.uncertainOutbox,
+    uncertainReconciled: opFacts.uncertainReconciled,
     emailReplyOrigins: opFacts.emailReplyOrigins,
   });
   const emailDisplayStatus = resolveEmailDisplayStatus(data.emailFacts.serviceStatus, emailPipeline);

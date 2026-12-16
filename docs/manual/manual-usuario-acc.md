@@ -27,7 +27,7 @@ Algumas abas ainda estão em validação final de uso e outras ainda não foram 
 | Selecione um projeto | `/projetos` | Disponível |
 | Criar e editar obras | `/projetos/novo` | Disponível |
 | Dashboard | `/[projectId]/dashboard` | Disponível |
-| Quatro Pilares | `/[projectId]/pilares` | Disponível (partes ainda em validação final de uso) |
+| Conceito Base | `/[projectId]/pilares` | Disponível (partes ainda em validação final de uso) |
 | Timeline | `/[projectId]/timeline` | Disponível |
 | Auditoria | `/[projectId]/auditoria` | Disponível |
 | Providências | `/[projectId]/providencias` | Disponível |
@@ -360,14 +360,14 @@ Visões executivas da obra: Dashboard, Quatro Pilares, Timeline e Auditoria.
 
 **Fontes:** `apps/web/app/[projectId]/dashboard/page.tsx`, `apps/web/lib/ui/nav-items.ts`, `docs/manual-referencia-acc.md (4.2)`
 
-### 2.2 Quatro Pilares
+### 2.2 Conceito Base
 
 - **Tipo:** menu
 - **Rota:** `/[projectId]/pilares`
 - **Situação:** Disponível (partes ainda em validação final de uso)
 - **Quem vê:** Membros ativos com nível Leitura ou superior
 
-**1. Nome e finalidade.** Quatro Pilares: Leitura consolidada, só de consulta, dos fatos já registrados no ACC por pilar: Prazo, Custo, Segurança e Qualidade, mais o painel Jurídico/Seguros, cada indicador com a sua fonte.
+**1. Nome e finalidade.** Conceito Base: Leitura consolidada, só de consulta, dos fatos já registrados no ACC por pilar: Prazo, Custo, Segurança e Qualidade, mais o painel Jurídico/Seguros, cada indicador com a sua fonte.
 
 **2. Funcionalidades**
 - Painéis PRAZO, CUSTO, SEGURANÇA e QUALIDADE.
@@ -382,7 +382,7 @@ Visões executivas da obra: Dashboard, Quatro Pilares, Timeline e Auditoria.
 - Vencimentos e sinistros (Jurídico/Seguros).
 
 **4. Passo a passo**
-1. Abra Quatro Pilares no menu.
+1. Abra Conceito Base no menu.
 2. Leia o selo geral e o selo de cada pilar.
 3. Abra cada painel e confira o indicador e a fonte dele.
 
@@ -396,7 +396,7 @@ Visões executivas da obra: Dashboard, Quatro Pilares, Timeline e Auditoria.
 - Consolida Qualidade, Garantias, Seguros, SSMA e cronograma.
 
 **8. Exemplos de perguntas e respostas (as mesmas que a AXIA dá)**
-- **P:** Para que serve a aba Quatro Pilares?
+- **P:** Para que serve a aba Conceito Base?
   **R:** Ela mostra, só para consulta, PRAZO, CUSTO, SEGURANÇA e QUALIDADE da obra, mais o painel Jurídico/Seguros, a partir dos fatos já registrados no ACC. Sem registro, o selo mostra SEM DADOS.
 
 **9. Limitações e o que ainda não está liberado**
@@ -408,7 +408,7 @@ Visões executivas da obra: Dashboard, Quatro Pilares, Timeline e Auditoria.
 - Colaborador: Vê a tela; registra o que o nível Colaborador permite.
 - Leitura: Vê a tela e consulta; não grava.
 
-**Capturas de tela:** Tela "Quatro Pilares" (captura de tela ainda não disponível)
+**Capturas de tela:** Tela "Conceito Base" (captura de tela ainda não disponível)
 
 **Fontes:** `apps/web/app/[projectId]/pilares/page.tsx`, `apps/web/lib/permissions/nav-access.ts`, `docs/homologacao-autenticada-roteiro.md`
 

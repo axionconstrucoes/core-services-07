@@ -210,6 +210,8 @@ export interface ExtractedSheet {
   alerts: SheetAlert[];
   expertId: ExpertId;
   errorMessage: string | null;
+  /** R25/A23: nova leitura de uma aba JÁ VALIDADA por humano (hash do conteúdo + dados + chaves diferentes). Persistida pelo store via RPC; nunca altera `data` validado. */
+  reviewSuggestion?: { hash: string; data: WeeklyReportSheetData; diffKeys: string[] };
 }
 
 export interface CurvaSSheetMetrics extends SCurveMetrics {

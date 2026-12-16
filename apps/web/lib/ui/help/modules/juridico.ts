@@ -1062,6 +1062,17 @@ export const JURIDICO_HELP: FeatureHelpDefinition[] = [
     humanReview: "A análise do Expert de Planejamento usa estas mesmas versões como contexto; a conclusão cabe ao planejamento.",
   },
   {
+    id: "juridico.emails.sugestao-revisao",
+    title: "Sugestões de revisão da planilha",
+    shortDescription: "Nova leitura de uma aba já validada por humano, aguardando aceitar ou rejeitar; o valor validado não muda sozinho.",
+    kind: "table",
+    module: M,
+    version: V,
+    description:
+      "Quando o arquivo é reprocessado e a leitura difere do valor validado por uma pessoa, o ACC mantém o valor validado e registra uma sugestão. Gerentes e administradores aceitam (o valor validado passa a ser o novo) ou rejeitam com motivo (a mesma leitura não volta a ser sugerida). Toda decisão fica registrada com autoria e data.",
+    purpose: "Evitar que uma nova leitura sobrescreva em silêncio uma decisão humana, sem perder a divergência.",
+  },
+  {
     id: "juridico.emails.relatorio-excel",
     title: "Relatório Semanal (Excel)",
     shortDescription: "Planilha do relatório semanal lida pelo ACC: resumo, cinco abas (Curva S, Linha de Base, Financeiro, Histograma, SSMA), origem e arquivo.",

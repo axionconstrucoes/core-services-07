@@ -20,6 +20,8 @@ export interface DeliveryItemRow {
   blocks_delivery: boolean;
   applicability_confirmed: boolean;
   cno_number: string | null;
+  lead_days?: number | null;
+  lead_days_reason?: string | null;
 }
 
 export const DELIVERY_ITEM_COLUMNS =
@@ -45,5 +47,7 @@ export function toDeliveryItem(row: DeliveryItemRow): DeliveryItem {
     blocksDelivery: row.blocks_delivery,
     applicabilityConfirmed: row.applicability_confirmed,
     cnoNumber: row.cno_number,
+    leadDays: row.lead_days ?? null,
+    leadDaysReason: row.lead_days_reason ?? null,
   };
 }

@@ -142,7 +142,7 @@ check("D−60: antes, no dia e depois da janela (término 2027-08-15 → janela 
 
 check("ativação DENTRO da janela: item novo/reaberto é devido na próxima execução (cálculo sem estado)", () => {
   const today = "2027-07-20";
-  const due = D.selectDueDeliveryAlerts([mk({ id: "novo" })], END, today);
+  const due = D.selectDueDeliveryAlerts([mk({ id: "novo", applicabilityConfirmed: true })], END, today);
   assert.equal(due.length, 1);
   assert.equal(due[0].schedule.state, "ALERTA");
 });
@@ -180,7 +180,7 @@ check("concluídos, não aplicáveis e itens de INÍCIO não entram na janela D�
 });
 
 check("grau de risco: o escolhido por item (1/2/4/7 dias); sem escolha usa MÉDIO e sinaliza — nunca crítico por padrão", () => {
-  const items = [mk({ id: "a", risk: "ALTA" }), mk({ id: "b" }), mk({ id: "c", risk: "BAIXA" })];
+  const items = [mk({ id: "a", risk: "ALTA", applicabilityConfirmed: true }), mk({ id: "b", applicabilityConfirmed: true }), mk({ id: "c", risk: "BAIXA", applicabilityConfirmed: true })];
   const due = D.selectDueDeliveryAlerts(items, END, "2027-07-20");
   assert.deepEqual(due.map((d) => [d.item.id, d.severity, d.riskDefaulted]), [["a", "ALTA", false], ["b", "MEDIA", true], ["c", "BAIXA", false]]);
   assert.ok(!due.some((d) => d.severity === "CRITICA"));
@@ -261,6 +261,16 @@ check("datas: dias corridos e UTC (sem deslocamento de fuso/horário de verão)"
   assert.equal(D.addDays("2028-03-01", -1), "2028-02-29");
   assert.equal(D.daysBetween("2027-01-01", "2027-12-31"), 364);
   assert.throws(() => D.parseDay("01/02/2027"), /Data inválida/);
+});
+
+check("R17: item SEM aplicabilidade contratual confirmada não gera alerta (checklist genérico não alerta)", () => {
+  assert.equal(D.selectDueDeliveryAlerts([mk({ id: "g" })], END, "2027-07-20").length, 0);
+  assert.equal(D.selectDueDeliveryAlerts([mk({ id: "c", applicabilityConfirmed: true })], END, "2027-07-20").length, 1);
+});
+
+check("R17: antecedência configurada e data-limite vencida sem comprovação => severidade CRÍTICA (preventiva); sem antecedência mantém o risco escolhido", () => {
+  const due = D.selectDueDeliveryAlerts([mk({ id: "p", applicabilityConfirmed: true, risk: "BAIXA", deadline: "2027-07-10", leadDays: 15 }), mk({ id: "q", applicabilityConfirmed: true, risk: "BAIXA", deadline: "2027-07-10" })], END, "2027-07-20");
+  assert.deepEqual(due.map((d) => [d.item.id, d.severity]), [["p", "CRITICA"], ["q", "BAIXA"]]);
 });
 
 console.log("");
