@@ -674,7 +674,9 @@ if (phases.has("replies") && (apply || repliesDryRun)) {
   }
   // Respostas aos avisos de AÇÃO CORRETIVA SSMA (escopo WEG): mesma caixa institucional, somente leitura; só contagens no log.
   if (gmail && mailbox && !repliesDryRun) {
-    try {
+    // A fase SSMA tem escopo fixo (WEG) e precisa respeitar a mesma retenção.
+    if (repliesHold.held.has("00000000-0000-4000-8000-000000000001")) console.log("Respostas SSMA retidas por contenção seletiva.");
+    else try {
       const { runSsmaRepliesPhase } = await import("./lib/ssma-replies-phase.mjs");
       summary.replies.ssma = await runSsmaRepliesPhase({ supabase, gmail, mailbox });
       console.log(`Respostas SSMA (ações corretivas): ${JSON.stringify(summary.replies.ssma)}`);
