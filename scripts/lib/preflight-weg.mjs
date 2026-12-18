@@ -11,6 +11,19 @@ export const WINDOW1 = Object.freeze({ sources: ["RISCO"], types: ["RISK_PILOT_S
 export const AUTHORIZED_RECIPIENTS = Object.freeze({ to: "reynaldo@axion.com.br", cc: "crm@axion.com.br" });
 
 const res = (id, status, detail) => ({ id, status, detail });
+// JOB-2: a variável existir (ou estar no ambiente local) não prova contenção. Só aprova com evidência remota: variável remota incluindo o
+// piloto E log de um run do commit atual da main mostrando a retenção de risco/por item e a retenção SSMA. Sem evidência => WARN.
+function repliesHoldCheck(hold, vars) {
+  const sha = (v) => typeof v === "string" && v.length >= 7;
+  const missing = [];
+  if (vars?.repliesHoldIncludesPilot !== true) missing.push("variável remota incluindo o projeto piloto");
+  const run = hold?.workflowRunHeadSha, main = hold?.mainHeadSha;
+  if (!(sha(run) && sha(main) && (run.startsWith(main) || main.startsWith(run)))) missing.push("run do workflow no commit atual da main");
+  if (hold?.riskAndItemLogLine !== true) missing.push("log da retenção de risco/por item");
+  if (hold?.ssmaLogLine !== true) missing.push("log da retenção SSMA");
+  return missing.length === 0 ? res("JOB-2", "PASS", `retenção aplicada nas três fases no commit ${run.slice(0, 8)}`) : res("JOB-2", "WARN", `job 13 ativo sem evidência de contenção (D2); falta: ${missing.join("; ")}`);
+}
+
 const has = (env, k) => typeof env[k] === "string" && env[k].trim() !== "";
 const setEq = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
 
@@ -81,10 +94,12 @@ export function evaluatePreflight({ stage, env, config, snapshot = null, git = n
     }
     out.push((snapshot.uncertainCount ?? 0) === 0 ? res("UNC-1", "PASS", "nenhuma linha FAILED/UNCERTAIN") : res("UNC-1", "FAIL", `${snapshot.uncertainCount} linha(s) UNCERTAIN: reconciliar antes de qualquer janela`));
     const jobs = snapshot.jobs?.activeIds ?? null;
+    let job2 = null;
     if (jobs) {
       const unexpected = jobs.filter((j) => ![6, 8, 9, 10, 12, 13].includes(j));
       out.push(unexpected.length === 0 ? res("JOB-1", "PASS", `jobs ativos esperados: ${jobs.join(",")}`) : res("JOB-1", "FAIL", `jobs ativos inesperados: ${unexpected.join(",")}`));
-      out.push(jobs.includes(13) && !has(env, "ACC_REPLIES_HOLD_PROJECT_IDS") ? res("JOB-2", sendStage ? "WARN" : "WARN", "job 13 (replies) ativo sem retenção seletiva do projeto (D2)") : res("JOB-2", "PASS", "job 13 inativo ou projeto retido"));
+      job2 = jobs.includes(13) ? repliesHoldCheck(snapshot.repliesHold, snapshot.workflowVars) : res("JOB-2", "PASS", "job 13 inativo");
+      out.push(job2);
     } else out.push(res("JOB-1", "NOT_RUN", "jobs não informados"));
     out.push(snapshot.deployment ? (snapshot.deployment.state === "READY" && (!git?.head || snapshot.deployment.commit?.startsWith(git.mainRef ?? "")) ? res("DEP-1", "PASS", `deployment ${snapshot.deployment.state}`) : res("DEP-1", "WARN", `deployment ${snapshot.deployment.state} @ ${snapshot.deployment.commit}`)) : res("DEP-1", "NOT_RUN", "deployment não informado"));
     // R09 - coexistência de deployments: a janela dinâmica só vale em deployments que rodam o código candidato. Qualquer deployment de produção
@@ -102,7 +117,19 @@ export function evaluatePreflight({ stage, env, config, snapshot = null, git = n
     out.push(!wv ? res("VAR-1", "NOT_RUN", "variáveis do GitHub Actions não informadas (ACC_SCHEDULER_PG_CRON_ENABLED / ACC_WEEKLY_REPORTS_ENABLED)")
       : wv.schedulerPgCron === "true" ? res("VAR-1", "PASS", "agendador único = pg_cron (o schedule do GitHub não executa a ingestão)")
         : res("VAR-1", "FAIL", "ACC_SCHEDULER_PG_CRON_ENABLED != true: risco de DOIS agendadores (pg_cron + schedule do GitHub)"));
-    if (wv) out.push(wv.weeklyReportsEnabled === "true" ? res("VAR-2", "WARN", "ACC_WEEKLY_REPORTS_ENABLED=true: o job 13 (replies) efetivamente processa respostas — contenção seletiva exigida (D2)") : res("VAR-2", "PASS", "ACC_WEEKLY_REPORTS_ENABLED != true: o workflow do job 13 não executa a fase replies"));
+    // VAR-2: com respostas semanais ligadas, o aviso só fecha com a retenção da WEG COMPROVADA no commit vigente (JOB-2 PASS com job 13 ativo e
+    // run do commit candidato). Evidência ausente, incompleta ou desatualizada mantém o WARN.
+    if (wv) {
+      if (wv.weeklyReportsEnabled !== "true") out.push(res("VAR-2", "PASS", "ACC_WEEKLY_REPORTS_ENABLED != true: o workflow do job 13 não executa a fase replies"));
+      else {
+        const runSha = snapshot.repliesHold?.workflowRunHeadSha;
+        const sameAsCandidate = !git?.head || (typeof runSha === "string" && (git.head.startsWith(runSha.slice(0, 7)) || runSha.startsWith(git.head.slice(0, 7))));
+        const closed = job2?.status === "PASS" && Array.isArray(jobs) && jobs.includes(13) && sameAsCandidate;
+        out.push(closed
+          ? res("VAR-2", "PASS", `ACC_WEEKLY_REPORTS_ENABLED=true com retenção da WEG comprovada (JOB-2) no commit ${runSha.slice(0, 8)}`)
+          : res("VAR-2", "WARN", `ACC_WEEKLY_REPORTS_ENABLED=true: o job 13 processa respostas e a retenção não está comprovada no commit vigente (JOB-2 ${job2?.status ?? "não avaliado"}${job2?.status === "PASS" && !sameAsCandidate ? ", run de outro commit" : ""})`));
+      }
+    }
     out.push(snapshot.credentialRevoked === true ? res("CRD-1", "PASS", "revogação da credencial exposta confirmada") : snapshot.credentialRevoked === false ? res("CRD-1", "FAIL", "credencial exposta NÃO revogada") : res("CRD-1", "NOT_RUN", "revogação não confirmada (somente o titular no console do provedor)"));
   }
   const summary = { FAIL: 0, WARN: 0, NOT_RUN: 0, PASS: 0 };

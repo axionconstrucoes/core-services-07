@@ -9,6 +9,9 @@ const assert = (c, m = "asserção falhou") => { if (!c) throw new Error(m); };
 const PROJ = "00000000-0000-4000-8000-000000000001";
 const SAFE = { ACC_ALERT_KILL_SWITCH: "true", ACC_OUTBOUND_MODE: "pilot" };
 const WIN = { ACC_ALERT_KILL_SWITCH: "false", ACC_OUTBOUND_MODE: "pilot", ACC_PILOT_SINGLE_ALERT_CASE_ID: "x", ACC_PILOT_SINGLE_ALERT_RECIPIENT_ID: "y", ACC_ALERT_ENABLED_SOURCES: "RISCO", ACC_ALERT_ENABLED_TYPES: "RISK_PILOT_SINGLE", ACC_ALERT_MAX_PER_HOUR: "1", ACC_ALERT_MAX_PER_DAY: "1", ACC_ALERT_CRITICAL_RESERVE_PER_HOUR: "0", ACC_ALERT_CRITICAL_RESERVE_PER_DAY: "0", ACC_ALERT_BATCH_SIZE: "1", ACC_ALERT_ENABLED_PROJECTS: PROJ, ACC_ALERT_DYNAMIC_CONTROL: "enforce" };
+// Evidência (remota) de que a versão que o workflow executa aplica a retenção de risco/por item e SSMA (JOB-2).
+const HOLD = { workflowRunHeadSha: "a4f98919", mainHeadSha: "a4f98919", riskAndItemLogLine: true, ssmaLogLine: true };
+const VARS = { schedulerPgCron: "true", weeklyReportsEnabled: "false", repliesHoldIncludesPilot: true };
 const base = { outbox: { total: 37, byStatus: { SUPPRESSED: 28, SENT: 7, SKIPPED: 1, PENDING: 1 } }, uncertainCount: 0, jobs: { activeIds: [6, 8, 9, 10, 12, 13] }, deployment: { state: "READY", activeCommits: ["a4f98919"], commit: "a4f98919" }, workflows: { pilotSingleEnabled: false }, gmail: { reynaldo: "OPERACIONAL", crm: "OPERACIONAL" }, credentialRevoked: true };
 const run = (stage, env, snapshot = base, extra = {}) => P.evaluatePreflight({ stage, env, config: parseGovernorConfig(env), snapshot, git: { head: "a4f98919", clean: true, dirtyCount: 0, publishedContainsHead: true, mainRef: "a4f98919" }, dns: { spf: true, dkim: true, dmarc: true, dmarcPolicy: "quarantine", mx: true }, ...extra });
 const st = (r, id) => r.results.find((x) => x.id === id)?.status;
@@ -22,7 +25,7 @@ await check("R08F-2 PRE_VOO com Kill Switch desligado ou envio armado => FAIL", 
 });
 await check("R08F-3 ENVIO: configuração exata da janela 1 (RISCO, RISK_PILOT_SINGLE, 1/h, 1/dia, reserva 0, lote 1, 1 projeto, dinâmico) => GO", () => {
   // Estado real da janela: workflow do envio único habilitado e job 13 contido para o projeto (D2) durante o envio.
-  const r = run("ENVIO", { ...WIN, ACC_REPLIES_HOLD_PROJECT_IDS: PROJ }, { ...base, workflows: { pilotSingleEnabled: true }, workflowVars: { schedulerPgCron: "true", weeklyReportsEnabled: "false" } });
+  const r = run("ENVIO", WIN, { ...base, workflows: { pilotSingleEnabled: true }, workflowVars: VARS, repliesHold: HOLD });
   assert(r.go, JSON.stringify(r.results.filter((x) => x.status !== "PASS")));
   const noHold = run("ENVIO", WIN, { ...base, workflows: { pilotSingleEnabled: true }, workflowVars: { schedulerPgCron: "true", weeklyReportsEnabled: "false" } });
   assert(st(noHold, "JOB-2") === "WARN" && !noHold.go, "sem retenção do job 13 a etapa de ENVIO não é GO");
@@ -68,8 +71,13 @@ await check("R08F-12 credencial exposta não confirmada => NOT_RUN; confirmada c
   assert(st(run("PRE_VOO", SAFE, { ...base, credentialRevoked: false }), "CRD-1") === "FAIL");
 });
 await check("R08F-13 job 13 ativo sem retenção seletiva => WARN (D2); jobs inesperados => FAIL", () => {
-  assert(st(run("PRE_VOO", SAFE), "JOB-2") === "WARN");
-  assert(st(run("PRE_VOO", { ...SAFE, ACC_REPLIES_HOLD_PROJECT_IDS: PROJ }), "JOB-2") === "PASS");
+  const job2 = (patch, env = SAFE) => st(run("PRE_VOO", env, { ...base, workflowVars: VARS, repliesHold: HOLD, ...patch }), "JOB-2");
+  assert(job2({ repliesHold: undefined }) === "WARN", "sem evidência");
+  assert(job2({ repliesHold: undefined }, { ...SAFE, ACC_REPLIES_HOLD_PROJECT_IDS: PROJ }) === "WARN", "variável local sozinha não prova contenção");
+  assert(job2({}) === "PASS", "evidência completa");
+  for (const patch of [{ ssmaLogLine: false }, { riskAndItemLogLine: false }, { workflowRunHeadSha: "1111111a" }, { workflowRunHeadSha: undefined }, { mainHeadSha: undefined }]) assert(job2({ repliesHold: { ...HOLD, ...patch } }) === "WARN", JSON.stringify(patch));
+  assert(job2({ workflowVars: { ...VARS, repliesHoldIncludesPilot: false } }) === "WARN", "variável remota sem o piloto");
+  assert(job2({ jobs: { activeIds: [6, 8] }, repliesHold: undefined }) === "PASS", "job 13 inativo");
   assert(st(run("PRE_VOO", SAFE, { ...base, jobs: { activeIds: [1, 6, 13] } }), "JOB-1") === "FAIL");
 });
 await check("R08F-14 nenhum valor de variável aparece no relatório", () => {
@@ -87,6 +95,21 @@ await check("R08F-16 variáveis do GitHub Actions: pg_cron como agendador único
   assert(st(run("PRE_VOO", SAFE, { ...base, workflowVars: { schedulerPgCron: "true", weeklyReportsEnabled: "true" } }), "VAR-2") === "WARN");
   assert(st(run("PRE_VOO", SAFE, { ...base, workflowVars: { schedulerPgCron: "true", weeklyReportsEnabled: "false" } }), "VAR-2") === "PASS");
   assert(st(run("PRE_VOO", SAFE), "VAR-1") === "NOT_RUN");
+});
+await check("R08F-22 VAR-2: com respostas semanais ligadas só fecha com JOB-2 comprovado no commit vigente; evidência ausente/desatualizada mantém WARN", () => {
+  const on = { ...VARS, weeklyReportsEnabled: "true" };
+  const v2 = (patch, opts = {}) => st(run("PRE_VOO", SAFE, { ...base, workflowVars: on, repliesHold: HOLD, ...patch }, opts), "VAR-2");
+  assert(v2({}) === "PASS", "retenção completa no commit vigente");
+  assert(v2({ repliesHold: undefined }) === "WARN", "sem evidência");
+  for (const patch of [{ ssmaLogLine: false }, { riskAndItemLogLine: false }, { workflowRunHeadSha: undefined }, { mainHeadSha: undefined }]) assert(v2({ repliesHold: { ...HOLD, ...patch } }) === "WARN", JSON.stringify(patch));
+  assert(v2({ repliesHold: { ...HOLD, workflowRunHeadSha: "1111111a" } }) === "WARN", "run de outro commit que não o da main");
+  assert(v2({ workflowVars: { ...on, repliesHoldIncludesPilot: false } }) === "WARN", "variável remota sem o piloto");
+  assert(v2({ jobs: undefined }) === "WARN", "jobs não informados");
+  assert(v2({ jobs: { activeIds: [6, 8] } }) === "WARN", "job 13 inativo não fecha o aviso por presunção");
+  const git = { head: "bbbbbbb1234", clean: true, dirtyCount: 0, publishedContainsHead: true, mainRef: "bbbbbbb" };
+  assert(v2({ repliesHold: { ...HOLD, workflowRunHeadSha: "bbbbbbb1", mainHeadSha: "bbbbbbb1" } }, { git }) === "PASS", "run do commit candidato");
+  assert(v2({}, { git }) === "WARN", "run de commit anterior ao candidato (desatualizada)");
+  assert(st(run("ENVIO", WIN, { ...base, workflows: { pilotSingleEnabled: true }, workflowVars: on }), "VAR-2") === "WARN");
 });
 await check("R09P-1 coexistência de deployments (DEP-2): commit divergente reprova o envio, só avisa antes; sem informação = NOT_RUN", () => {
   const git = { head: "abcdef1234567890", clean: true, dirtyCount: 0, publishedContainsHead: true, mainRef: "abcdef1" };
